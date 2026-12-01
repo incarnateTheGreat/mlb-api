@@ -54,8 +54,9 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 # Install dependencies
 pip install -r requirements.txt
 
-# If you get SSL certificate errors (common with corporate VPNs), use:
-# pip install --trusted-host pypi.org --trusted-host files.pythonhosted.org -r requirements.txt
+# If you get SSL certificate errors (common with corporate VPNs), see
+# "SSL certificate errors" under Troubleshooting below. Do not use
+# --trusted-host; it disables verification instead of fixing trust.
 
 # Set up environment variables
 cp .env.example .env
@@ -73,7 +74,26 @@ uvicorn app.main:app --reload
 Your Python installation may have library conflicts. Use pyenv instead (see Prerequisites above).
 
 **SSL certificate errors during `pip install`**
-Add `--trusted-host pypi.org --trusted-host files.pythonhosted.org` to your pip command.
+
+This means a TLS-inspecting proxy (corporate VPN) is re-signing traffic with a
+root CA that your OS trusts but `certifi` — the bundle pip ships with — does not.
+
+Do **not** use `--trusted-host`. That flag turns verification off and exposes the
+install to package tampering. Instead, hand pip a bundle that includes your
+organisation's root:
+
+```bash
+# Export the roots your Mac already trusts, and append them to certifi's bundle
+security find-certificate -a -p /Library/Keychains/System.keychain > /tmp/a.pem
+security find-certificate -a -p \
+  /System/Library/Keychains/SystemRootCertificates.keychain > /tmp/b.pem
+cat "$(python -m certifi)" /tmp/a.pem /tmp/b.pem > /tmp/combined-ca.pem
+
+pip install --cert /tmp/combined-ca.pem -r requirements.txt
+```
+
+Application traffic needs no such workaround: the MLB client verifies against
+the OS trust store via `truststore`, so it already trusts the proxy root.
 
 **`uvicorn: command not found`**
 Make sure you've activated the virtual environment: `source venv/bin/activate`
@@ -87,6 +107,23 @@ Make sure you've activated the virtual environment: `source venv/bin/activate`
 | GET    | `/games/{game_id}/boxscore` | Raw boxscore data         |
 | GET    | `/games/{game_id}/summary`  | AI-generated game summary |
 | GET    | `/games/schedule`           | Game schedule by date     |
+| GET    | `/games/all-star`           | Historical All-Star games |
+
+`GET /games/all-star` returns a minimal payload for listing pages:
+
+```json
+{
+  "games": [
+    {
+      "gamePk": 747805,
+      "officialDate": "2024-07-16",
+      "result": "American League 5-3 National League",
+      "pitchers": "W: Tanner Houck (1-0) | L: Shota Imanaga (0-1) | SV: Emmanuel Clase (1)",
+      "location": "Globe Life Field (Arlington)"
+    }
+  ]
+}
+```
 
 ### Players
 
@@ -107,6 +144,21 @@ Make sure you've activated the virtual environment: `source venv/bin/activate`
 | Method | Endpoint           | Description                     |
 | ------ | ------------------ | ------------------------------- |
 | POST   | `/analysis/custom` | Custom AI analysis with context |
+
+### Search
+
+| Method | Endpoint  | Description                           |
+| ------ | --------- | ------------------------------------- |
+| GET    | `/search` | Fuzzy search across players and teams |
+
+Query parameters: `q` (required) and `limit` (default 10).
+
+Unlike every other endpoint, this one does not read from the MLB Stats API —
+that API has no name search, so results come from `player_index` and
+`team_index` in Postgres, matched with `pg_trgm`. Those tables are populated
+by `scripts/sync_player_index.py`, which runs weekly from
+`.github/workflows/sync-player-index.yml`. A freshly deployed database has
+the tables but no rows until that workflow runs at least once.
 
 ## Example: Calling from Remix
 

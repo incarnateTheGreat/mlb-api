@@ -9,6 +9,11 @@ uvicorn[standard]>=0.27.0
 # HTTP client (like axios for Python)
 httpx>=0.26.0
 
+# TLS trust via the OS certificate store rather than certifi's bundle.
+# Required so certificate verification can stay ON behind TLS-inspecting
+# corporate proxies, whose root CA lives in the system keychain only.
+truststore>=0.9.0
+
 # In-memory caching with TTL
 cachetools>=5.3.0
 
@@ -27,6 +32,12 @@ python-dotenv>=1.0.0
 
 # AI
 anthropic>=0.18.0
+
+# Web Push notifications (VAPID-signed messages to browser push services)
+pywebpush>=2.0.0
+
+# Image composition (staggered team-logo notification icons)
+pillow>=10.0.0
 
 # Math/stats (for sabermetrics)
 numpy>=1.26.0

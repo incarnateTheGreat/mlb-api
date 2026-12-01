@@ -13,7 +13,13 @@ from app.services.memory_cache import (
     cached_player_stats,
     cached_player_profile,
     cached_player_gamelogs,
+    cached_batter_vs_pitcher,
+    cached_platoon_splits,
 )
+
+#: MLB StatsAPI award id carried by Hall of Fame inductees.
+HALL_OF_FAME_AWARD_ID = "MLBHOF"
+
 
 class PlayersMixin:
     """Mixin providing player-related API methods."""
@@ -84,6 +90,77 @@ class PlayersMixin:
         
         return splits[0].get("stat", {})
 
+    @cached_batter_vs_pitcher
+    async def get_batter_vs_pitcher(
+        self,
+        batter_id: int,
+        pitcher_id: int,
+    ) -> dict[str, Any]:
+        """
+        Fetch career head-to-head totals for a batter against a pitcher.
+
+        Uses the `vsPlayerTotal` stat type, which accumulates every
+        plate appearance between the two players across all seasons.
+
+        Returns an empty dict when they have never faced each other.
+        """
+        params = {
+            "stats": "vsPlayerTotal",
+            "group": "hitting",
+            "opposingPlayerId": pitcher_id,
+            "sportId": 1,
+        }
+
+        data = await self._get(f"/people/{batter_id}/stats", params=params)
+
+        # The response carries several split blocks; the career totals are
+        # the one that actually reports accumulated at-bats.
+        for block in data.get("stats", []):
+            for split in block.get("splits", []):
+                stat = split.get("stat", {})
+                if stat.get("atBats") is not None:
+                    return stat
+
+        return {}
+
+    @cached_platoon_splits
+    async def get_platoon_splits(
+        self,
+        player_id: int,
+        season: int,
+        group: str = "hitting",
+    ) -> dict[str, dict[str, Any]]:
+        """
+        Fetch vs-LHP/vs-RHP splits for a batter, or vs-LHB/vs-RHB for a pitcher.
+
+        Args:
+            player_id: MLB player ID
+            season: Year (e.g., 2026)
+            group: "hitting" or "pitching"
+
+        Returns a dict keyed by split code: {"vl": {...}, "vr": {...}}.
+        For hitters `vl` means "versus left-handed pitching"; for pitchers
+        it means "versus left-handed batters".
+        """
+        params = {
+            "stats": "statSplits",
+            "sitCodes": "vl,vr",
+            "group": group,
+            "season": season,
+            "sportId": 1,
+        }
+
+        data = await self._get(f"/people/{player_id}/stats", params=params)
+
+        splits: dict[str, dict[str, Any]] = {}
+        for block in data.get("stats", []):
+            for split in block.get("splits", []):
+                code = split.get("split", {}).get("code")
+                if code in ("vl", "vr"):
+                    splits[code] = split.get("stat", {})
+
+        return splits
+
     @cached_player_profile
     async def get_player_profile(self, player_id: int) -> dict[str, Any]:
         """
@@ -94,16 +171,35 @@ class PlayersMixin:
         - team info  
         - year-by-year hitting and pitching stats
         - career regular season totals
+        - hallOfFame induction (derived from the awards hydration)
         """
         params = {
-            "hydrate": "currentTeam,team,stats(group=[hitting,pitching],type=[yearByYear,careerRegularSeason],team(league),leagueListId=mlb_hist)",
+            "hydrate": "currentTeam,team,awards,stats(group=[hitting,pitching],type=[yearByYear,careerRegularSeason],team(league),leagueListId=mlb_hist)",
             "site": "en",
         }
         
         data = await self._get(f"/people/{player_id}", params=params)
         people = data.get("people", [])
         
-        return people[0] if people else {}
+        if not people:
+            return {}
+
+        person = people[0]
+
+        # The awards hydration is the only source of HOF status, but the full
+        # list runs ~18KB for a decorated player. Reduce it to the one fact we
+        # need and drop the rest before it reaches the client.
+        awards = person.pop("awards", [])
+        induction = next(
+            (a for a in awards if a.get("id") == HALL_OF_FAME_AWARD_ID), None
+        )
+        person["hallOfFame"] = (
+            {"season": induction.get("season"), "date": induction.get("date")}
+            if induction
+            else None
+        )
+
+        return person
 
     @cached_player_gamelogs
     async def get_player_gamelogs(
