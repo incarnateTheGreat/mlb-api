@@ -1,6 +1,6 @@
 # Baseball-only copilot: safeguards and evidence roadmap
 
-Updated December 1, 2026. **Milestone 1 implemented; live readiness not established.**
+Updated December 2, 2026. **Milestone 1 implemented; live readiness not established.**
 This document supersedes production-readiness claims in the historical milestone notes.
 
 ## Goals and agreed order
@@ -48,8 +48,9 @@ No corpus content, database schema, or production configuration was changed in m
 - Explicit synthesis fallback retains only actual tool citations, never unused documents.
 - Generated answers are at most medium confidence; partial hybrid evidence is low.
   These labels describe evidence sufficiency, not a probability of correctness.
-- Provider/tool exceptions and validation inputs are not echoed. Logs record exception
-  types, not raw questions, provider responses, credentials, or tracebacks.
+- Provider/tool exceptions and validation inputs are not echoed. Policy failure logs
+  record allowlisted stage/response metadata and exception types, not raw questions,
+  provider responses, credentials, exception messages, or tracebacks.
 
 ### Current flow
 
@@ -148,6 +149,39 @@ live safety or accuracy and may need updated expectations for these contracts.
 Specialized game-summary/scouting/matchup routes were not migrated in this milestone.
 They still require a separate resource-control/provider consistency review before
 claiming all AI traffic is guarded by these copilot controls.
+
+### Diagnosing policy failures on Railway
+
+Search **Deploy Logs** for `Copilot policy unavailable` or `copilot_policy_failure`.
+The warning contains a single-line `diagnostics` JSON object, even with the existing
+plain-text log formatter. HTTP access logs alone cannot identify the cause.
+
+| `stage` | Meaning / next investigation |
+| --- | --- |
+| `client_initialization` | Missing API key, rejected TLS configuration, CA setup, or client construction. An allowlisted `configuration_error` identifies known configuration failures. |
+| `request_serialization` | Building the outbound policy payload failed locally. |
+| `provider_request` | Provider call, network, timeout, or SDK response decoding failed. `provider_status` and `provider_request_id` are included when available on HTTP errors. |
+| `text_extraction` | Inspecting/extracting message text failed; `stop_reason=max_tokens` indicates truncated output. |
+| `usage_extraction` | Provider usage metadata could not be read. |
+| `policy_json_parsing` | Text was extracted, but the decision could not be decoded or validated. |
+
+Each failure includes the app-generated `request_id`, configured `model`, elapsed time,
+policy timeout/token budget, and exception class. The app ID is **not** Railway's edge
+request ID and is not currently returned in error responses. Once a message is available,
+logs include allowlisted stop reason/block types and block count. Once text is extracted,
+they include character count and a shape label (`empty`, `markdown_fence`, `object_like`,
+`array_like`, or `other`). These labels describe syntax only; they do not prove valid JSON.
+JSON failures include numeric line/column/position; validation failures include only
+allowlisted error types/counts. Unknown metadata is replaced rather than echoed.
+
+For example, `JSONDecodeError` at `provider_request` points to SDK/provider response
+decoding; the same exception at `policy_json_parsing` points to classifier text.
+`response_shape=markdown_fence` suggests a formatting mismatch, not a network block.
+Use the provider request ID for provider support when available. Do not enable raw
+HTTP/SDK debug logging, dump exception bodies, disable TLS, or bypass the policy gate.
+The public response remains HTTP 503 with `policy_unavailable`, and failures still
+prevent tools, retrieval, and synthesis. These diagnostics do not themselves fix
+the deployed decoding failure; retest after deploying and inspect the new stage.
 
 ### Verification and limitations
 

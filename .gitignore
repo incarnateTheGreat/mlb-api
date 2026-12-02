@@ -56,3 +56,6 @@ dmypy.json
 # OS
 .DS_Store
 Thumbs.db
+
+# Screenshots
+screenshots

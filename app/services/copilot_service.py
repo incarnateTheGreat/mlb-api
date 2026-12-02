@@ -21,6 +21,9 @@ from app.config import get_settings
 from app.models.analysis import (
     Citation, CopilotRequest, CopilotResponse, ModelInfo, TimingInfo, ToolCall,
 )
+from app.services.copilot_diagnostics import (
+    exception_metadata, message_metadata, safe_label, text_metadata,
+)
 from app.services.copilot_policy import (
     POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, PolicyDecision, parse_policy_decision,
 )
@@ -157,23 +160,52 @@ class CopilotService:
             self._owns_client = True
         return self.client
 
-    async def _classify(self, request: CopilotRequest) -> tuple[PolicyDecision, int]:
+    async def _classify(
+        self, request: CopilotRequest, *, request_id: str | None = None,
+    ) -> tuple[PolicyDecision, int]:
+        start = time.monotonic()
+        diagnostics = {
+            "event": "copilot_policy_failure",
+            "request_id": request_id or str(uuid.uuid4()),
+            "model": safe_label(self.model),
+            "timeout_ms": self.settings.copilot_policy_timeout_ms,
+            "max_tokens": self.settings.copilot_policy_max_tokens,
+        }
+        stage = "client_initialization"
         try:
             async with asyncio.timeout(self.settings.copilot_policy_timeout_ms / 1000):
-                message = await self._get_client().messages.create(
+                client = self._get_client()
+                stage = "request_serialization"
+                payload = json.dumps({
+                    "query": request.query,
+                    "context": request.context.model_dump(exclude_none=True) if request.context else {},
+                })
+                stage = "provider_request"
+                message = await client.messages.create(
                     model=self.model,
                     max_tokens=self.settings.copilot_policy_max_tokens,
                     system=POLICY_SYSTEM_PROMPT,
-                    messages=[{"role": "user", "content": json.dumps({
-                        "query": request.query,
-                        "context": request.context.model_dump(exclude_none=True) if request.context else {},
-                    })}],
+                    messages=[{"role": "user", "content": payload}],
                 )
+                stage = "text_extraction"
+                diagnostics.update(message_metadata(message))
+                text = self._message_text(message)
+                diagnostics.update(text_metadata(text))
+                stage = "usage_extraction"
                 tokens = message.usage.input_tokens + message.usage.output_tokens
-                return parse_policy_decision(self._message_text(message)), tokens
+                stage = "policy_json_parsing"
+                return parse_policy_decision(text), tokens
         except Exception as exc:
-            # Exception messages can contain credentials/request bodies; log only the class.
-            logger.warning("Copilot policy unavailable (%s)", type(exc).__name__)
+            diagnostics.update(exception_metadata(exc))
+            diagnostics.update(stage=stage, elapsed_ms=self._elapsed(start))
+            if isinstance(exc, CopilotUnavailable) and exc.code in {
+                "provider_unavailable", "secure_transport_required",
+            }:
+                diagnostics["configuration_error"] = exc.code
+            # JSON is in the message so plain-text Railway logging retains every field.
+            # No traceback, exception message, raw output, query, context, or credentials.
+            logger.warning("Copilot policy unavailable (%s) diagnostics=%s",
+                           type(exc).__name__, json.dumps(diagnostics, sort_keys=True))
             raise CopilotUnavailable("policy_unavailable") from None
 
     async def _query(self, request: CopilotRequest) -> CopilotResponse:
@@ -184,7 +216,7 @@ class CopilotService:
             confidence="low", model_info=ModelInfo(provider="anthropic", model_name=self.model),
             timing=TimingInfo(total_ms=0),
         )
-        decision, response.policy_tokens = await self._classify(request)
+        decision, response.policy_tokens = await self._classify(request, request_id=response.request_id)
         response.timing.orchestration_ms = self._elapsed(start)
         if decision.decision != "allow":
             response.status = "refused" if decision.decision == "refuse" else "clarification_required"
