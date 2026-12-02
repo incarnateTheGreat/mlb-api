@@ -9,8 +9,10 @@ from enum import Enum
 from typing import Any, Optional
 
 from cachetools import TTLCache
+from pydantic import ValidationError
 
 from app.config import get_settings
+from app.models.analysis import CopilotContext
 from app.services.mlb_client import get_mlb_client
 
 
@@ -373,6 +375,8 @@ class ToolRegistry:
         Returns:
             Tool execution result with success/error status and retry metadata
         """
+        if not self._valid_inputs(tool_name, kwargs):
+            return {"success": False, "error": "Invalid tool or arguments"}
         tool = self.get_tool(tool_name)
         if tool is None:
             return {
@@ -494,6 +498,9 @@ class ToolRegistry:
         Returns:
             Tool execution result with cached/retry metadata
         """
+        # Validate even cache hits: callers cannot widen the allowlist via registration.
+        if not self._valid_inputs(tool_name, kwargs):
+            return {"success": False, "error": "Invalid tool or arguments"}
         cache_key = self._make_cache_key(tool_name, kwargs)
         if cache_key in self.cache:
             cached_result = dict(self.cache[cache_key])
@@ -510,6 +517,24 @@ class ToolRegistry:
             self.cache[cache_key] = dict(result)
         
         return result
+
+    @staticmethod
+    def _valid_inputs(tool_name: str, kwargs: dict[str, Any]) -> bool:
+        required = {
+            ToolType.GET_GAME_SUMMARY.value: {"game_pk"},
+            ToolType.GET_TEAM_SCHEDULE.value: {"team_id", "start_date", "end_date"},
+            ToolType.GET_PLAYER_STAT_SPLIT.value: {"player_id", "season"},
+        }.get(tool_name)
+        if required is None or not required.issubset(kwargs):
+            return False
+        permitted = required | ({"split_type"} if tool_name == ToolType.GET_PLAYER_STAT_SPLIT.value else set())
+        if not set(kwargs).issubset(permitted) or any(kwargs[key] is None for key in required):
+            return False
+        try:
+            CopilotContext.model_validate(kwargs)
+        except ValidationError:
+            return False
+        return True
 
     def _make_cache_key(self, tool_name: str, kwargs: dict[str, Any]) -> str:
         normalized = json.dumps({"tool_name": tool_name, "kwargs": kwargs}, sort_keys=True, default=str)

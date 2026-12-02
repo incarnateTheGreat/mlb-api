@@ -1,5 +1,8 @@
 AI Engineering Plan: MLB Public Data Copilot
 
+Current implementation and follow-on milestones: [AI safety roadmap](AI_SAFETY_ROADMAP.md).
+The design below is the original plan; it is not evidence that every safeguard is implemented.
+
 1. Goal
    Build a production-style AI capability in the MLB API backend that can:
 

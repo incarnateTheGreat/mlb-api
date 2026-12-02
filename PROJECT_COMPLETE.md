@@ -1,5 +1,9 @@
 # MLB Copilot AI Engineering: Project Complete
 
+> Historical milestone report, not a current production-readiness certification.
+> See [AI safety roadmap](AI_SAFETY_ROADMAP.md) for implemented safeguards, changed
+> endpoints, verification limits, and pending live evaluations/corpus/pgvector work.
+
 **Project Duration:** Milestones 1-5 Complete  
 **Final Status:** ✅ Production-Ready Framework (Awaiting API Testing)  
 **Date Completed:** September 16, 2026

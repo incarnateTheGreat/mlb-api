@@ -2,9 +2,9 @@
 Pydantic models for AI-generated analysis responses.
 """
 
-from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, Field
+from datetime import date, datetime
+from typing import Literal, Optional, Self
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.constants import DEFAULT_ANTHROPIC_MODEL
 
@@ -147,24 +147,71 @@ class TimingInfo(BaseModel):
     )
 
 
+class CopilotContext(BaseModel):
+    """Explicit selectors only; incomplete context is left for clarification."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    game_pk: Optional[int] = Field(default=None, strict=True, gt=0)
+    game_id: Optional[int] = Field(default=None, strict=True, gt=0)
+    team_id: Optional[int] = Field(default=None, strict=True, gt=0)
+    player_id: Optional[int] = Field(default=None, strict=True, gt=0)
+    season: Optional[int] = Field(default=None, strict=True, ge=1900, le=2100)
+    split_type: Optional[Literal["season", "hitting", "pitching", "pitcher"]] = None
+    start_date: Optional[str] = Field(default=None, strict=True)
+    end_date: Optional[str] = Field(default=None, strict=True)
+
+    @field_validator("start_date", "end_date")
+    @classmethod
+    def validate_date(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None:
+            try:
+                parsed = date.fromisoformat(value)
+            except ValueError:
+                raise ValueError("Dates must be valid YYYY-MM-DD strings") from None
+            if parsed.isoformat() != value:
+                raise ValueError("Dates must be valid YYYY-MM-DD strings")
+        return value
+
+    @model_validator(mode="after")
+    def validate_selectors_and_range(self) -> Self:
+        if self.game_pk is not None and self.game_id is not None and self.game_pk != self.game_id:
+            raise ValueError("Game aliases must refer to the same game")
+        selectors = (
+            self.game_pk is not None or self.game_id is not None,
+            self.team_id is not None,
+            self.player_id is not None,
+        )
+        if sum(selectors) > 1:
+            raise ValueError("Use only one game, team, or player selector")
+        if self.start_date is not None and self.end_date is not None:
+            span = (date.fromisoformat(self.end_date) - date.fromisoformat(self.start_date)).days
+            if not 0 <= span <= 366:
+                raise ValueError("Date range must be ordered and span at most 366 days")
+        return self
+
+
 class CopilotRequest(BaseModel):
     """
     Request contract for the /copilot/query endpoint.
     
     Supports all three query classes: tool-only, rag-only, hybrid.
     """
-    query: str = Field(..., description="User question or statement")
-    context: Optional[dict] = Field(
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    query: str = Field(..., min_length=1, max_length=2000, description="User question or statement")
+    context: Optional[CopilotContext] = Field(
         None,
         description="Optional context: game_id, team_id, player_id, season, etc."
     )
-    mode: str = Field(
+    mode: Literal["auto", "tool", "rag", "hybrid"] = Field(
         default="auto",
         description="'auto' (infer), 'tool', 'rag', or 'hybrid'"
     )
     session_id: Optional[str] = Field(
         None,
-        description="Optional conversation session ID for multi-turn context"
+        max_length=128,
+        description="Optional conversation metadata; never an authentication or quota identity"
     )
     max_tokens: int = Field(
         default=1024,
@@ -186,6 +233,14 @@ class CopilotResponse(BaseModel):
     
     Includes answer, evidence sources, tool invocations, and observability data.
     """
+    status: Literal[
+        "answered", "partial", "insufficient_evidence", "refused",
+        "clarification_required", "unavailable",
+    ] = "answered"
+    reason: Optional[str] = None
+    policy_tokens: int = Field(
+        default=0, ge=0, description="Policy classifier tokens, separate from generation tokens"
+    )
     request_id: str = Field(
         ..., 
         description="Unique ID for trace correlation"

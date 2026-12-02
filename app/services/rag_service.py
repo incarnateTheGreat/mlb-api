@@ -39,6 +39,7 @@ class RetrievalResult:
     section: str
     snippet: str
     score: float
+    text: str = ""  # Full supporting passage; snippet is only for citation display.
 
 
 class RAGService:
@@ -78,7 +79,6 @@ class RAGService:
             approved = APPROVED_SOURCES[source_id]
             title = approved["title"]
             url = approved["url"]
-            attribution = approved["attribution"]
 
             for index, chunk_text in enumerate(self._chunk_text(content)):
                 section = title
@@ -123,6 +123,7 @@ class RAGService:
                     section=chunk.section,
                     snippet=self._snippet(chunk.text),
                     score=score,
+                    text=chunk.text,
                 )
             )
 

@@ -1,0 +1,225 @@
+# Baseball-only copilot: safeguards and evidence roadmap
+
+Updated December 1, 2026. **Milestone 1 implemented; live readiness not established.**
+This document supersedes production-readiness claims in the historical milestone notes.
+
+## Goals and agreed order
+
+1. Protect the backend and prefer abstention over unsupported answers.
+2. Audit and improve the existing eight corpus documents before adding volume.
+3. Expand reviewed coverage of rules, statistics meanings, interpretation, and competition structure.
+4. Integrate pgvector in existing Neon PostgreSQL and benchmark against the lexical baseline.
+
+No corpus content, database schema, or production configuration was changed in milestone 1.
+
+## Milestone 1 — implemented
+
+- Strict request contract: trimmed question of 1–2,000 characters, allowed modes,
+  session label of at most 128 characters, explicit typed context, no extra fields.
+- Context IDs are positive integers (not booleans or coerced strings). Conflicting
+  selectors/aliases and invalid or reversed dates are rejected. Schedule ranges
+  span at most 366 days. Missing selectors/dates trigger clarification, not invented dates.
+- Analysis POST bodies are limited to 16 KiB, both declared and actually streamed,
+  before JSON parsing. Total body-read deadline is 5 seconds. CSRF remains enabled.
+- Atomic identity and aggregate minute/hour quotas, bounded identity storage, and
+  fail-fast concurrency limit. All checks precede any paid policy classification.
+- Shared service-level gate for HTTP, traces, and direct service callers. Body
+  `session_id` is metadata, never quota identity. HTTP uses the ASGI client address;
+  direct callers without an identity share the anonymous bucket.
+- Bounded baseball-only policy classification returns allow/refuse/clarify. Invalid,
+  truncated, timed-out, or unavailable classifier output fails closed with HTTP 503.
+  The classifier has no tools and cannot grant capabilities. Refused requests execute
+  no data tools, retrieval, or answer generation. Policy classification itself costs tokens.
+- Only three fixed read-only MLB tools are dispatchable. Their arguments are
+  revalidated at the registry, including before cache hits.
+- Async Anthropic calls, coordinated retry limits (SDK retries disabled), monotonic
+  total/model/policy deadlines, asynchronous backoff, and client cleanup. Cleanup
+  has a separate maximum 1-second allowance after execution/cancellation.
+- TLS verification stays on. Use the OS trust store by default; an explicit
+  `ANTHROPIC_CA_BUNDLE_PATH` or `SSL_CERT_FILE` selects a CA bundle. No insecure fallback.
+- Trusted system instructions are separate from JSON question/evidence data.
+- Retrieval supplies full passages separately from display snippets. Whole passages
+  must fit a bounded character budget; no partial passage silently loses conditions.
+- Structured answer claims must cite supplied evidence IDs. Empty/contradictory
+  answers, unknown citations, HTML/HTTP links, and novel numeric literals are rejected.
+- Only cited sources are returned. The server assigns citation numbers.
+- No evidence means no synthesis. Failed tools are not evidence. Missing stats/scores
+  are not fabricated as zero. Pitching summaries use ERA/SO/IP, not batting fields.
+- Explicit synthesis fallback retains only actual tool citations, never unused documents.
+- Generated answers are at most medium confidence; partial hybrid evidence is low.
+  These labels describe evidence sufficiency, not a probability of correctness.
+- Provider/tool exceptions and validation inputs are not echoed. Logs record exception
+  types, not raw questions, provider responses, credentials, or tracebacks.
+
+### Current flow
+
+```mermaid
+flowchart TD
+    A[Analysis POST request] --> B[Body byte limit and read deadline]
+    B --> C[CSRF and strict request validation]
+    C --> D[Identity and aggregate quotas; concurrency slot]
+    D --> E[Bounded baseball-only policy classifier]
+    E -->|refuse or clarify| F[Fixed safe response; no evidence access]
+    E -->|unavailable or invalid| G[503; no evidence access]
+    E -->|allow| H{Requested or inferred mode}
+    H -->|tool| I[Validated read-only MLB tool]
+    H -->|rag| J[Retrieve full approved-source passages]
+    H -->|hybrid| K[MLB tool then document retrieval]
+    I --> L[Deterministic summary or clarification/abstention]
+    J --> M{Evidence available?}
+    K --> M
+    M -->|no| N[Insufficient evidence; no synthesis]
+    M -->|tool only| O[Partial deterministic tool answer]
+    M -->|document evidence| P[Bounded async synthesis]
+    P --> Q[Validate claim schema, evidence IDs and numeric literals]
+    Q -->|valid| R[Cited answer or declared insufficient evidence]
+    Q -->|invalid or unavailable| S[Tool-only fallback or abstention]
+```
+
+### API changes and migration
+
+`POST /analysis/copilot/query` still accepts the same four modes. Context is now
+typed; unknown fields, invalid modes, ambiguous selectors, and oversized questions
+return 422. Positive numeric IDs must be JSON numbers. Remove unsupported fields
+from clients rather than relying on silently ignored inputs.
+
+Responses add:
+
+- `status`: `answered`, `partial`, `insufficient_evidence`, `refused`,
+  `clarification_required`, or `unavailable` (reserved for future response use).
+- `reason`: machine-readable policy/evidence outcome, or null.
+- `policy_tokens`: classifier input + output usage, separate from synthesis usage
+  in `model_info`. Tool-only mode can have policy usage and zero synthesis usage.
+
+Render the status/warnings, not only the answer text. Refusals/clarifications are
+safe 200 responses. Invalid inputs return 422, body overflow 413, body timeout 408,
+quota/concurrency rejection 429, and unavailable policy/provider/execution 503.
+Errors use safe codes; schema errors deliberately do not echo user input.
+
+`POST /analysis/custom` now returns **410** in every environment. It is not safe to
+leave an unrestricted context/question path beside the guarded copilot. Migrate
+callers to copilot with public MLB identifiers; do not send private custom context.
+
+`POST /analysis/copilot/trace` is disabled by default (404). It can be enabled locally
+with `COPILOT_TRACE_ENABLED=true`, but is always disabled when `RAILWAY_ENVIRONMENT`
+is set, until developer authorization exists. Local traces use the same policy,
+quota, and evidence path once, share its request ID, and report actual timings.
+The old synthetic eight-step trace and per-chunk scoring response are retired.
+
+`GET /analysis/health` reports configuration status only, not live provider health.
+
+The `temperature` input remains for client compatibility but is not forwarded to
+the policy or synthesis model. No claim is made that changing it affects output.
+
+### Operational requirements
+
+| Setting | Default | Scope |
+|---|---:|---|
+| `COPILOT_MAX_REQUEST_BYTES` | 16384 | Analysis POST request body |
+| `COPILOT_REQUEST_BODY_TIMEOUT_MS` | 5000 | Total body read |
+| `COPILOT_MAX_TOTAL_LATENCY_MS` | 30000 | Policy + tool + retrieval + synthesis execution |
+| `COPILOT_POLICY_TIMEOUT_MS` | 3000 | Classifier call |
+| `COPILOT_POLICY_MAX_TOKENS` | 128 | Classifier output |
+| `COPILOT_MODEL_TIMEOUT_MS` | 12000 | Synthesis incl. retries/fallback |
+| `COPILOT_MAX_CONCURRENT_REQUESTS` | 4 | Per process, no waiting queue |
+| `COPILOT_RATE_LIMIT_REQUESTS_PER_MINUTE` | 30 | Per identity token bucket |
+| `COPILOT_RATE_LIMIT_REQUESTS_PER_HOUR` | 300 | Per identity token bucket |
+| `COPILOT_GLOBAL_REQUESTS_PER_MINUTE` | 120 | Aggregate per-process token bucket |
+| `COPILOT_GLOBAL_REQUESTS_PER_HOUR` | 1200 | Aggregate per-process token bucket |
+| `RAG_MAX_CONTEXT_CHARS` | 12000 | Full retrieved passage budget |
+| `COPILOT_TRACE_ENABLED` | false | Local only |
+
+**These are process-local quotas, not deployment-wide limits.** Multiple workers or
+replicas multiply them. Use a single worker initially and add a trusted shared
+gateway/store before scaling. Process restarts reset buckets. A token bucket permits
+bursts; these are not exact sliding-window counts. IP limits can group users behind NAT.
+
+Configure the ASGI server's proxy trust allowlist to match only the actual ingress;
+never trust arbitrary forwarded headers. The application does not parse those headers.
+CSRF tokens and caller-chosen session IDs are not authenticated identities. Add real
+authorization before exposing traces or any non-public capabilities.
+
+Even tool-only queries now require a working policy provider and API key. Mock
+synthesis does **not** disable classification: offline tests inject a fake provider.
+Mock synthesis reports zero actual synthesis tokens and simulated output; it is
+rejected entirely on Railway. Existing demo/evaluation scripts are not proof of
+live safety or accuracy and may need updated expectations for these contracts.
+
+Specialized game-summary/scouting/matchup routes were not migrated in this milestone.
+They still require a separate resource-control/provider consistency review before
+claiming all AI traffic is guarded by these copilot controls.
+
+### Verification and limitations
+
+Initial verification: **648 non-integration tests passed, 3 integration tests deselected**.
+Tests cover schema/byte bounds, streaming deadlines, quota atomicity, session rotation,
+endpoint parity/CSRF, policy refusal/outage, timeouts/cancellation, TLS client setup,
+tool argument revalidation, missing evidence, partial failure, full passages, output
+schema/citation validation, and unsupported numeric literals. Provider calls are faked;
+real SDK construction is tested without network requests. Existing deprecation warnings remain.
+
+Do not treat this as proof of hallucination elimination or jailbreak resistance:
+
+- The model classifier may allow or refuse incorrectly. Mocked decisions only test
+  enforcement, not classification accuracy. A bounded live adversarial evaluation is pending.
+- A valid citation ID does not prove that the passage supports the claim.
+- Numeric-literal checks are conservative: they prevent new digit sequences, but do
+  not verify statistic associations, spelled-out numbers, arithmetic, causation, or rankings.
+- Delimited/JSON evidence is not a security sandbox. Retrieved instructions may still
+  influence model output; the backend capability boundary must remain independent.
+- Similarity is relevance, not factual truth. Current corpus facts have not been audited yet.
+- Full passage budgeting is currently character-based, not tokenizer-based. Retrieval
+  remains small, synchronous, in-memory lexical search (no vector DB yet).
+- Tool evidence remains a concise bounded fact summary, not the complete structured
+  StatsAPI payload. Richer schema-validated statistical evidence is a follow-on.
+- Render output as escaped text or sanitized Markdown in the frontend. The small
+  output checks do not replace frontend sanitization.
+
+## Next milestone — existing corpus quality
+
+- [ ] Audit all eight documents against authoritative permitted sources.
+- [ ] Correct factual errors (including strikes vs. strikeouts in FIP).
+- [ ] Add definitions, conditions, exceptions, and carefully labelled examples.
+- [ ] Record sources, attribution/usage permissions, review date, content version/hash,
+      and effective seasons. Exclude unreviewed and superseded material.
+- [ ] Introduce meaningful section-based chunking and stable evidence identifiers.
+- [ ] Add question-to-source cases: answerable, paraphrased, ambiguous, unsupported,
+      misleading-premise, and season-dependent questions.
+- [ ] Verify factual support and abstention rather than only citation presence.
+
+## Then — targeted corpus expansion
+
+- [ ] **Rules:** balks, interference/obstruction, foul balls/tips, dropped third strikes,
+      replay, pitch-clock rules, with conditions and effective dates.
+- [ ] **Statistics meanings:** OBP, SLG, OPS, OPS+, wRC+, ERA, FIP, WHIP, and differences
+      between WAR implementations, including formulas and limitations.
+- [ ] **Interpretation:** small samples, uncertainty, park/era effects, platoon splits,
+      correlation vs. causation, and limits of batter-pitcher comparisons/predictions.
+- [ ] **Competition structure:** qualification, postseason formats, tiebreakers,
+      roster rules, and season-specific changes.
+
+Each addition needs source verification and passage-grounded tests before approval.
+AI may draft but is not an authoritative source. Keep live scores/statistics/standings
+in deterministic tools. Optimize demonstrated coverage, not document count.
+
+## Then — pgvector on Neon
+
+- [ ] Select an embedding model and budget; version model/dimensions.
+- [ ] Add migrations for corpus source/chunk/embedding storage in the existing database.
+- [ ] Separate read-only corpus retrieval credentials from ingestion writers and
+      unrelated shared user/private tables. Do not give the model SQL access.
+- [ ] Store full reviewed passages, provenance, source version, review state and vectors.
+- [ ] Start with exact cosine search; add approximate HNSW indexing only when measured.
+- [ ] Compare against the lexical baseline with support/abstention, recall, latency,
+      embedding cost, and Neon compute-wake cost metrics.
+- [ ] Calibrate new thresholds; do not reuse sparse-vector scores for dense embeddings.
+- [ ] Consider lexical + vector rank fusion after baseline measurement.
+
+## Remaining release gates
+
+- [ ] Run opt-in live model policy and grounded-answer evaluations under a cost cap.
+- [ ] Keep exceptions in evaluation denominators; separate mock and live reports.
+- [ ] Add deployment-wide quotas, trusted identity configuration, and staging load tests.
+- [ ] Validate claim-to-evidence support beyond ID/numeric presence and introduce
+      deterministic checks for structured statistical claims.
+- [ ] Review remaining AI routes, frontend safe rendering, source freshness and telemetry.

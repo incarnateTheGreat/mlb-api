@@ -12,6 +12,9 @@ mlb-remix (Remix frontend) → mlb-api (this service) → MLB Stats API
 
 ## Features
 
+- **Grounded Baseball Copilot**: Policy-gated tool/RAG/hybrid answers, validated citations,
+  explicit abstention, and bounded execution. See [AI safety roadmap](AI_SAFETY_ROADMAP.md)
+  for current safeguards, breaking API changes, limitations, and corpus/pgvector milestones.
 - **Game Summaries**: AI-generated recaps with headlines, key moments, and player highlights
 - **Player Stats**: Basic stats plus advanced sabermetrics (wOBA, wRC+, OPS+, FIP, etc.)
 - **Scouting Reports**: AI-generated player analysis

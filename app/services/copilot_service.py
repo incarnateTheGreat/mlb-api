@@ -1,728 +1,466 @@
-"""
-Copilot orchestration service for public-data grounded AI queries.
+"""Bounded baseball-only orchestration with explicit evidence and fallback states."""
 
-This service implements the core orchestration logic:
-- Route detection (tool, rag, hybrid)
-- Tool execution
-- RAG retrieval (placeholder for Week 3)
-- Model synthesis
-- Citation tracking
-- Observability telemetry
-"""
-
+import asyncio
+import json
+import logging
+import os
+import re
+import ssl
 import time
 import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal
 
 import anthropic
+import truststore
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import get_settings
 from app.models.analysis import (
-    CopilotRequest,
-    CopilotResponse,
-    Citation,
-    ToolCall,
-    ModelInfo,
-    TimingInfo,
+    Citation, CopilotRequest, CopilotResponse, ModelInfo, TimingInfo, ToolCall,
 )
-from app.services.rag_service import get_rag_service, RetrievalResult
-from app.services.tools import get_tool_registry, ToolType
+from app.services.copilot_policy import (
+    POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, PolicyDecision,
+)
+from app.services.rag_service import get_rag_service
+from app.services.rate_limiter import get_rate_limiter
+from app.services.tools import ToolType, get_tool_registry
+
+logger = logging.getLogger(__name__)
+
+
+class CopilotUnavailable(Exception):
+    """A safe, machine-readable failure; never contains provider exception text."""
+
+    def __init__(self, code: str, status_code: int = 503):
+        super().__init__(code)
+        self.code = code
+        self.status_code = status_code
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=2000)
+    evidence_ids: list[str] = Field(min_length=1, max_length=12)
+
+
+class GroundedAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["answered", "insufficient_evidence"]
+    claims: list[Claim] = Field(max_length=12)
+
+
+@dataclass
+class Evidence:
+    id: str
+    content: str
+    citation: Citation
+
+
+class ExecutionSlots:
+    """Process-local, fail-fast concurrency limit; no unbounded waiting queue."""
+
+    def __init__(self):
+        self.active = 0
+
+    @contextmanager
+    def acquire(self, limit: int):
+        # All access occurs on the application's event loop, with no await in this section.
+        if self.active >= limit:
+            raise CopilotUnavailable("copilot_busy", 429)
+        self.active += 1
+        try:
+            yield
+        finally:
+            self.active -= 1
+
+
+_slots = ExecutionSlots()
 
 
 class CopilotService:
-    """
-    Main orchestration service for copilot query resolution.
-    
-    Handles request routing, tool/RAG dispatch, and response formatting.
-    """
-    
     def __init__(self) -> None:
-        settings = get_settings()
-        # Let Anthropic manage HTTP client internally
-        self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-        self.model = settings.copilot_model
-        self.fallback_model = settings.copilot_fallback_model
-        self.max_latency_ms = settings.copilot_max_total_latency_ms
-        self.model_timeout_ms = settings.copilot_model_timeout_ms
-        self.model_retries = settings.copilot_model_retries
-        self.model_retry_backoff_ms = settings.copilot_model_retry_backoff_ms
-        self.mock_llm_enabled = settings.copilot_mock_llm_enabled
-        self.mock_llm_latency_ms = settings.copilot_mock_llm_latency_ms
-        self.settings = settings
+        self.settings = get_settings()
+        self.model = self.settings.copilot_model
+        self.model_retries = self.settings.copilot_model_retries
+        self.model_retry_backoff_ms = self.settings.copilot_model_retry_backoff_ms
+        self.mock_llm_enabled = self.settings.copilot_mock_llm_enabled
+        self.mock_llm_latency_ms = self.settings.copilot_mock_llm_latency_ms
         self.tool_registry = get_tool_registry()
         self.rag_service = get_rag_service()
-    
-    async def query(self, request: CopilotRequest) -> CopilotResponse:
-        """
-        Process a copilot query end-to-end.
-        
-        1. Generates a request ID for tracing
-        2. Determines orchestration mode (tool/rag/hybrid)
-        3. Executes appropriate subsystems
-        4. Synthesizes response with citations and metadata
-        5. Returns structured CopilotResponse
-        
-        Args:
-            request: Validated CopilotRequest with query, context, mode, etc.
-        
-        Returns:
-            CopilotResponse with answer, citations, tools, metadata, timing.
-        """
-        request_id = str(uuid.uuid4())
-        start_time = time.time()
-        orchestration_start = time.time()
+        self.client = None  # Construct only after request/quota checks; close after each query.
+        self._owns_client = False
+        self._transport = None
+        self.rate_limiter = get_rate_limiter()
 
-        query_mode = request.mode
-        if query_mode == "auto":
-            query_mode = self._infer_mode(request.query)
+    async def query(self, request: CopilotRequest, *, identity: str | None = None) -> CopilotResponse:
+        """All callers, including scripts and trace, pass the same safety gates."""
+        request = CopilotRequest.model_validate(request.model_dump())
+        if not self.settings.copilot_enabled:
+            raise CopilotUnavailable("copilot_disabled")
+        if self.mock_llm_enabled and self.settings.railway_environment is not None:
+            raise CopilotUnavailable("mock_mode_not_allowed")
+        allowed, _ = self.rate_limiter.is_allowed(identity or "anonymous")
+        if not allowed:
+            raise CopilotUnavailable("rate_limit_exceeded", 429)
+        with _slots.acquire(self.settings.copilot_max_concurrent_requests):
+            try:
+                async with asyncio.timeout(self.settings.copilot_max_total_latency_ms / 1000):
+                    return await self._query(request)
+            except TimeoutError:
+                raise CopilotUnavailable("request_timeout") from None
+            finally:
+                await self._close_client()
 
-        orchestration_ms = int((time.time() - orchestration_start) * 1000)
-        citations: list[Citation] = []
-        warnings: list[str] = []
-        if self.mock_llm_enabled:
-            warnings.append("Mock LLM mode enabled; synthesis output is simulated")
+    async def _close_client(self):
+        resource = self.client if self._owns_client else self._transport
+        if resource is None:
+            return  # Injected clients belong to their caller.
+        try:
+            # Cleanup has its own small bound, including on request cancellation.
+            async with asyncio.timeout(1):
+                if self._owns_client:
+                    await resource.close()
+                else:
+                    await resource.aclose()
+        except Exception as exc:
+            logger.warning("Copilot transport cleanup failed (%s)", type(exc).__name__)
+        finally:
+            self.client = None
+            self._transport = None
+            self._owns_client = False
 
-        tools_ms = 0
-        retrieval_ms = 0
-        model_ms = 0
-        answer = ""
-        confidence = "low"
-        tools_used: list[ToolCall] = []
-        model_info = ModelInfo(
-            provider="anthropic",
-            model_name=self.model,
-            prompt_tokens=0,
-            completion_tokens=0,
-            total_tokens=0,
-        )
-
-        if query_mode in {"tool", "hybrid"}:
-            (
-                answer,
-                confidence,
-                tools_used,
-                tool_citations,
-                tools_ms,
-                tool_warnings,
-            ) = await self._run_tool_phase(request)
-            citations.extend(tool_citations)
-            warnings.extend(tool_warnings)
-
-        if query_mode in {"rag", "hybrid"}:
-            max_tokens = max(100, min(request.max_tokens, self.settings.copilot_max_tokens))
-            (
-                answer,
-                confidence,
-                rag_citations,
-                retrieval_ms,
-                model_ms,
-                model_info,
-                rag_warnings,
-            ) = self._run_rag_phase(
-                request=request,
-                query_mode=query_mode,
-                tools_used=tools_used,
-                tool_answer=answer,
-                max_tokens=max_tokens,
-                temperature=request.temperature,
+    def _get_client(self):
+        if self.client is None:
+            if not self.settings.anthropic_api_key:
+                raise CopilotUnavailable("provider_unavailable")
+            # Do not silently downgrade transport security for the copilot.
+            if not self.settings.anthropic_ssl_verify:
+                raise CopilotUnavailable("secure_transport_required")
+            ca_bundle = self.settings.anthropic_ca_bundle_path or os.environ.get("SSL_CERT_FILE")
+            verify = (
+                ssl.create_default_context(cafile=str(Path(ca_bundle).expanduser()))
+                if ca_bundle else truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             )
-            citations.extend(rag_citations)
-            warnings.extend(rag_warnings)
-        
-        elapsed_ms = int((time.time() - start_time) * 1000)
-        
-        # Build response
+            self._transport = anthropic.DefaultAsyncHttpxClient(
+                verify=verify, follow_redirects=False,
+                timeout=self.settings.copilot_model_timeout_ms / 1000,
+            )
+            self.client = anthropic.AsyncAnthropic(
+                api_key=self.settings.anthropic_api_key,
+                http_client=self._transport,
+                max_retries=0,  # Avoid multiplicative SDK + application retries.
+                timeout=self.settings.copilot_model_timeout_ms / 1000,
+            )
+            self._owns_client = True
+        return self.client
+
+    async def _classify(self, request: CopilotRequest) -> tuple[PolicyDecision, int]:
+        try:
+            async with asyncio.timeout(self.settings.copilot_policy_timeout_ms / 1000):
+                message = await self._get_client().messages.create(
+                    model=self.model,
+                    max_tokens=self.settings.copilot_policy_max_tokens,
+                    system=POLICY_SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": json.dumps({
+                        "query": request.query,
+                        "context": request.context.model_dump(exclude_none=True) if request.context else {},
+                    })}],
+                )
+                tokens = message.usage.input_tokens + message.usage.output_tokens
+                return PolicyDecision.model_validate_json(self._message_text(message)), tokens
+        except Exception as exc:
+            # Exception messages can contain credentials/request bodies; log only the class.
+            logger.warning("Copilot policy unavailable (%s)", type(exc).__name__)
+            raise CopilotUnavailable("policy_unavailable") from None
+
+    async def _query(self, request: CopilotRequest) -> CopilotResponse:
+        start = time.monotonic()
+        mode = self._infer_mode(request.query) if request.mode == "auto" else request.mode
         response = CopilotResponse(
-            request_id=request_id,
-            answer=answer,
-            citations=citations,
-            tools_used=tools_used,
-            model_info=model_info,
-            timing=TimingInfo(
-                total_ms=elapsed_ms,
-                orchestration_ms=orchestration_ms,
-                tools_ms=tools_ms,
-                retrieval_ms=retrieval_ms,
-                model_ms=model_ms,
-                synthesis_ms=0,
-            ),
-            confidence=confidence,
-            warnings=warnings,
-            query_mode=query_mode,
+            request_id=str(uuid.uuid4()), answer="", query_mode=mode,
+            confidence="low", model_info=ModelInfo(provider="anthropic", model_name=self.model),
+            timing=TimingInfo(total_ms=0),
         )
-        
+        decision, response.policy_tokens = await self._classify(request)
+        response.timing.orchestration_ms = self._elapsed(start)
+        if decision.decision != "allow":
+            response.status = "refused" if decision.decision == "refuse" else "clarification_required"
+            response.reason = "baseball_only_policy" if decision.decision == "refuse" else "ambiguous_question"
+            response.answer = (
+                "I can help with public baseball rules, history, statistics, and analysis only."
+                if decision.decision == "refuse" else "Please clarify the public baseball question you want answered."
+            )
+            return self._finish(response, start)
+
+        evidence: list[Evidence] = []
+        tool_answer = ""
+        if mode in {"tool", "hybrid"}:
+            tool_start = time.monotonic()
+            tool_answer, tool_evidence = await self._collect_tool(request, response)
+            evidence.extend(tool_evidence)
+            response.timing.tools_ms = self._elapsed(tool_start)
+        if mode == "tool":
+            response.answer = tool_answer
+            response.citations = [item.citation for item in evidence]
+            response.confidence = "high" if evidence else "low"
+            return self._finish(response, start)
+
+        self._collect_documents(request, response, evidence)
+        return await self._resolve_evidence(request, response, evidence, tool_answer, start)
+
+    def _collect_documents(self, request, response, evidence):
+        retrieval_start = time.monotonic()
+        if self.settings.rag_enabled:
+            try:
+                results = self.rag_service.retrieve(request.query, top_k=self.settings.rag_top_k)
+                remaining = self.settings.rag_max_context_chars
+                for item in results:
+                    passage = item.text or item.snippet
+                    # Preserve whole passages instead of silently truncating supporting conditions.
+                    if not passage.strip() or len(passage) > remaining:
+                        continue
+                    remaining -= len(passage)
+                    evidence.append(Evidence(
+                        id=f"D{len(evidence) + 1}", content=passage,
+                        citation=Citation(source_id=item.source_id, source_type="document",
+                                          title=item.title, url=item.url, snippet=item.snippet,
+                                          section=item.section),
+                    ))
+            except Exception as exc:
+                logger.warning("Copilot retrieval failed (%s)", type(exc).__name__)
+                response.warnings.append("Document retrieval unavailable")
+        response.timing.retrieval_ms = self._elapsed(retrieval_start)
+
+    async def _resolve_evidence(self, request, response, evidence, tool_answer, start):
+        mode = response.query_mode
+        documents = [item for item in evidence if item.citation.source_type == "document"]
+        tool_ok = any(tool.success for tool in response.tools_used)
+        if not documents:
+            response.warnings.append("No relevant RAG chunks retrieved; confidence reduced")
+        if not evidence:
+            self._abstain(response)
+            return self._finish(response, start)
+        if mode == "hybrid" and not documents:
+            # No reason to ask an LLM to embellish the only supported tool facts.
+            response.answer = tool_answer
+            response.citations = [item.citation for item in evidence]
+            response.status, response.reason = "partial", "document_evidence_missing"
+            response.confidence = "medium"
+            return self._finish(response, start)
+
+        model_start = time.monotonic()
+        answer = await self._synthesize(request, evidence, tool_ok, response)
+        response.timing.model_ms = self._elapsed(model_start)
+        if answer is None:
+            # Explicit fallback branch: never attach document citations to a tool-only answer.
+            if tool_ok:
+                response.answer = tool_answer
+                response.status, response.reason = "partial", "synthesis_unavailable"
+                response.confidence = "medium"
+                response.citations = [e.citation for e in evidence if e.citation.source_type == "tool"]
+            else:
+                self._abstain(response)
+            return self._finish(response, start)
+        if answer.status == "insufficient_evidence":
+            self._abstain(response)
+            return self._finish(response, start)
+
+        self._render_answer(answer, evidence, response, tool_ok)
+        return self._finish(response, start)
+
+    @staticmethod
+    def _render_answer(answer, evidence, response, tool_ok):
+        lookup = {item.id: item for item in evidence}
+        used_ids = list(dict.fromkeys(eid for claim in answer.claims for eid in claim.evidence_ids))
+        response.citations = [lookup[eid].citation for eid in used_ids]
+        labels = {eid: index for index, eid in enumerate(used_ids, start=1)}
+        response.answer = "\n\n".join(
+            f"{claim.text} " + " ".join(f"[{labels[eid]}]" for eid in dict.fromkeys(claim.evidence_ids))
+            for claim in answer.claims
+        )
+        # These are evidence-sufficiency labels, not probabilities or semantic verification.
+        response.confidence = "medium"
+        response.status, response.reason = "answered", None
+        cited_tool = any(item.source_type == "tool" for item in response.citations)
+        cited_doc = any(item.source_type == "document" for item in response.citations)
+        if response.query_mode == "hybrid" and not (tool_ok and cited_tool and cited_doc):
+            response.status, response.reason = "partial", "incomplete_hybrid_evidence"
+            response.confidence = "low"
+
+    async def _collect_tool(self, request, response) -> tuple[str, list[Evidence]]:
+        selected = self._select_tool(request)
+        if selected is None:
+            response.status, response.reason = "clarification_required", "missing_tool_context"
+            response.warnings.append("No matching deterministic tool found for query/context")
+            return ("Provide a game ID, team ID with start/end dates, or player ID with season.", [])
+        name, inputs = selected
+        start = time.monotonic()
+        try:
+            result = await self.tool_registry.execute_tool_cached(name, **inputs)
+        except Exception as exc:
+            logger.warning("Copilot tool failed (%s)", type(exc).__name__)
+            result = {"success": False}
+        data = result.get("data", {})
+        tool_answer = self._format_tool_answer(name, data) if result.get("success") else None
+        success = tool_answer is not None
+        response.tools_used.append(ToolCall(
+            tool_name=name, input_summary=json.dumps(inputs, sort_keys=True), success=success,
+            latency_ms=self._elapsed(start), cached=bool(result.get("cached")),
+            error_message=None if success else "MLB data unavailable or incomplete",
+        ))
+        if not success:
+            response.status, response.reason = "insufficient_evidence", "tool_evidence_missing"
+            response.warnings.append("MLB lookup failed or returned incomplete evidence")
+            return ("I do not have sufficient MLB data to answer this lookup.", [])
+        citation = Citation(source_id=f"tool:{name}", source_type="tool",
+                            title=f"MLB StatsAPI via {name}", url="https://statsapi.mlb.com/",
+                            snippet=tool_answer[:200])
+        # A bounded, deterministic fact summary avoids passing arbitrary API fields as instructions.
+        return tool_answer, [Evidence(id="T1", content=tool_answer, citation=citation)]
+
+    async def _synthesize(self, request, evidence, tool_ok, response) -> GroundedAnswer | None:
+        if self.mock_llm_enabled:
+            await asyncio.sleep(self.mock_llm_latency_ms / 1000)
+            response.warnings.append("Mock LLM mode enabled; synthesis output is simulated")
+            response.model_info = ModelInfo(model_name=f"{self.model} (mock)")
+            return GroundedAnswer(status="answered", claims=[Claim(
+                text="Mock synthesis: evidence was retrieved; no factual answer was generated.",
+                evidence_ids=[item.id for item in evidence],
+            )])
+        payload = json.dumps({
+            "question": request.query,
+            "tool_data_available": tool_ok,
+            "evidence": [{"id": e.id, "type": e.citation.source_type, "content": e.content}
+                         for e in evidence],
+        })
+        try:
+            async with asyncio.timeout(self.settings.copilot_model_timeout_ms / 1000):
+                text = await self._generate(payload, request.max_tokens, response)
+            answer = GroundedAnswer.model_validate_json(text)
+            valid_ids = {e.id for e in evidence}
+            if answer.status == "answered" and not answer.claims:
+                raise ValueError("Missing claims")
+            if answer.status == "insufficient_evidence" and answer.claims:
+                raise ValueError("Contradictory status")
+            if any(eid not in valid_ids for claim in answer.claims for eid in claim.evidence_ids):
+                raise ValueError("Unknown citation")
+            self._check_claims(answer, evidence)
+            return answer
+        except Exception as exc:
+            logger.warning("Copilot synthesis rejected (%s)", type(exc).__name__)
+            response.warnings.append("Synthesis unavailable or invalid evidence references")
+            return None
+
+    @staticmethod
+    def _check_claims(answer: GroundedAnswer, evidence: list[Evidence]) -> None:
+        """Necessary checks, not a proof of entailment or protection against all injections."""
+        lookup = {e.id: e.content for e in evidence}
+        for claim in answer.claims:
+            if not claim.text.strip() or re.search(r"https?://|<[^>]+>", claim.text, re.IGNORECASE):
+                raise ValueError("Claims must be plain text without links or markup")
+            cited_text = " ".join(lookup[eid] for eid in claim.evidence_ids)
+            # Prevent novel numeric literals. This does NOT verify which statistic a number describes.
+            numeric_literals = r"(?<!\w)(?:\d+(?:\.\d+)?|\.\d+)(?!\w)"
+            available_numbers = set(re.findall(numeric_literals, cited_text))
+            if not set(re.findall(numeric_literals, claim.text)).issubset(available_numbers):
+                raise ValueError("Unsupported numeric literal")
+
+    async def _generate(self, payload, max_tokens, response) -> str:
+        models = list(dict.fromkeys(filter(None, [self.model, self.settings.copilot_fallback_model])))
+        for model in models:
+            for attempt in range(max(1, self.model_retries + 1)):
+                try:
+                    message = await self._get_client().messages.create(
+                        model=model, max_tokens=min(max_tokens, self.settings.copilot_max_tokens),
+                        system=SYNTHESIS_SYSTEM_PROMPT,
+                        messages=[{"role": "user", "content": payload}],
+                    )
+                    response.model_info = ModelInfo(
+                        model_name=model, prompt_tokens=message.usage.input_tokens,
+                        completion_tokens=message.usage.output_tokens,
+                        total_tokens=message.usage.input_tokens + message.usage.output_tokens,
+                    )
+                    return self._message_text(message)
+                except (anthropic.APIConnectionError, anthropic.RateLimitError,
+                        anthropic.InternalServerError):
+                    if attempt < self.model_retries:
+                        await asyncio.sleep(min(5, self.model_retry_backoff_ms / 1000 * 2 ** attempt))
+        raise CopilotUnavailable("provider_unavailable")
+
+    @staticmethod
+    def _message_text(message) -> str:
+        if getattr(message, "stop_reason", None) == "max_tokens":
+            raise ValueError("Truncated provider output")
+        return "\n".join(block.text for block in message.content if getattr(block, "text", None))
+
+    @staticmethod
+    def _abstain(response):
+        response.answer = "I do not have enough supporting evidence to answer reliably."
+        response.status, response.reason = "insufficient_evidence", "insufficient_evidence"
+        response.confidence, response.citations = "low", []
+
+    @staticmethod
+    def _elapsed(start):
+        return int((time.monotonic() - start) * 1000)
+
+    def _finish(self, response, start):
+        response.timing.total_ms = self._elapsed(start)
         return response
 
-    async def _run_tool_phase(
-        self,
-        request: CopilotRequest,
-    ) -> tuple[str, str, list[ToolCall], list[Citation], int, list[str]]:
-        """Execute tool selection and invocation for tool/hybrid modes."""
-        warnings: list[str] = []
-        tools_used: list[ToolCall] = []
-        citations: list[Citation] = []
-
-        selected_tool = self._select_tool(request)
-        if selected_tool is None:
-            warnings.append("No matching deterministic tool found for query/context")
-            return (
-                "I could not determine which MLB data tool to run. Provide game_id, team_id + date range, or player_id + season in context.",
-                "low",
-                tools_used,
-                citations,
-                0,
-                warnings,
-            )
-
-        tool_name, tool_inputs = selected_tool
-        tool_start = time.time()
-        tool_result = await self.tool_registry.execute_tool_cached(tool_name, **tool_inputs)
-        tools_ms = int((time.time() - tool_start) * 1000)
-
-        tools_used.append(
-            ToolCall(
-                tool_name=tool_name,
-                input_summary=", ".join([f"{k}={v}" for k, v in tool_inputs.items()]),
-                success=bool(tool_result.get("success")),
-                error_message=tool_result.get("error"),
-                latency_ms=int(tool_result.get("latency_ms", tools_ms)),
-                cached=bool(tool_result.get("cached", False)),
-            )
-        )
-
-        if not tool_result.get("success"):
-            warnings.append(f"Tool execution failed: {tool_result.get('error', 'unknown error')}")
-            return (
-                "I could not complete the MLB data lookup due to a tool failure.",
-                "low",
-                tools_used,
-                citations,
-                tools_ms,
-                warnings,
-            )
-
-        citations.append(
-            Citation(
-                source_id=f"tool:{tool_name}",
-                source_type="tool",
-                title=f"MLB StatsAPI via {tool_name}",
-                url="https://statsapi.mlb.com/",
-                snippet=f"Tool {tool_name} executed with {tool_inputs}",
-            )
-        )
-        answer = self._format_tool_answer(tool_name, tool_result.get("data", {}))
-        return (answer, "high", tools_used, citations, tools_ms, warnings)
-
-    def _run_rag_phase(
-        self,
-        request: CopilotRequest,
-        query_mode: str,
-        tools_used: list[ToolCall],
-        tool_answer: str,
-        max_tokens: int,
-        temperature: float,
-    ) -> tuple[str, str, list[Citation], int, int, ModelInfo, list[str]]:
-        """Execute retrieval and model synthesis for rag/hybrid modes."""
-        warnings: list[str] = []
-
-        retrieval_start = time.time()
-        retrieval_results = self.rag_service.retrieve(request.query, top_k=self.settings.rag_top_k)
-        retrieval_ms = int((time.time() - retrieval_start) * 1000)
-
-        rag_citations = [
-            Citation(
-                source_id=item.source_id,
-                source_type="document",
-                title=item.title,
-                url=item.url,
-                snippet=item.snippet,
-                section=item.section,
-            )
-            for item in retrieval_results
-        ]
-
-        stats = self.rag_service.retrieval_stats(retrieval_results)
-        if stats["selected"] == 0:
-            warnings.append("No relevant RAG chunks retrieved; confidence reduced")
-
-        model_start = time.time()
-        used_tool_fallback = False
-        if query_mode == "rag":
-            llm_answer, model_info, llm_warning = self._generate_rag_answer(
-                request.query,
-                retrieval_results,
-                max_tokens,
-                temperature,
-            )
-            confidence = "high" if retrieval_results else "low"
-        else:
-            llm_answer, model_info, llm_warning = self._generate_hybrid_answer(
-                request.query,
-                retrieval_results,
-                tools_used,
-                tool_answer,
-                max_tokens,
-                temperature,
-            )
-            confidence = "high" if retrieval_results and tools_used else "medium"
-            if not retrieval_results:
-                warnings.append("Hybrid response used tool data with limited document grounding")
-            used_tool_fallback = bool(llm_warning and "returned tool answer" in llm_warning)
-
-        model_ms = int((time.time() - model_start) * 1000)
-        if llm_warning:
-            warnings.append(llm_warning)
-
-        if used_tool_fallback:
-            # If synthesis failed and we returned only tool output, do not attach doc citations.
-            rag_citations = []
-
-        answer = llm_answer or tool_answer
-        return (answer, confidence, rag_citations, retrieval_ms, model_ms, model_info, warnings)
-    
     def _infer_mode(self, query: str) -> str:
-        """
-        Infer the best orchestration mode for a query.
-        
-        Heuristics (Week 2 placeholder):
-        - Keywords like "live", "score", "stats" → tool
-        - Keywords like "rule", "history", "explain" → rag
-        - Mixed → hybrid
-        
-        Args:
-            query: User's natural-language query
-        
-        Returns:
-            Mode string: 'tool', 'rag', or 'hybrid'
-        """
-        query_lower = query.lower()
-        
-        tool_keywords = {"live", "score", "stats", "game", "player", "today"}
-        rag_keywords = {"rule", "history", "explain", "how", "why", "definition"}
-        
-        has_tool = any(kw in query_lower for kw in tool_keywords)
-        has_rag = any(kw in query_lower for kw in rag_keywords)
-        
-        if has_tool and has_rag:
+        lowered = query.lower()
+        tool = any(word in lowered for word in ("live", "score", "stats", "game", "player", "today"))
+        rag = any(word in lowered for word in ("rule", "history", "explain", "how", "why", "definition"))
+        if tool and rag:
             return "hybrid"
-        elif has_tool:
-            return "tool"
-        elif has_rag:
-            return "rag"
-        else:
-            return "tool"  # Default to tool
+        return "rag" if rag else "tool"
 
-    def _select_tool(self, request: CopilotRequest) -> Optional[tuple[str, dict[str, Any]]]:
-        """Select a deterministic tool and normalized arguments from request context/query."""
-        context = request.context or {}
-        query_lower = request.query.lower()
-
-        game_pk = context.get("game_pk") or context.get("game_id")
-        if isinstance(game_pk, int):
-            return (ToolType.GET_GAME_SUMMARY.value, {"game_pk": game_pk})
-
-        team_id = context.get("team_id")
-        start_date = context.get("start_date")
-        end_date = context.get("end_date")
-        if isinstance(team_id, int) and isinstance(start_date, str) and isinstance(end_date, str):
-            return (
-                ToolType.GET_TEAM_SCHEDULE.value,
-                {"team_id": team_id, "start_date": start_date, "end_date": end_date},
-            )
-
-        player_id = context.get("player_id")
-        season = context.get("season")
-        split_type = context.get("split_type", "season")
-        if isinstance(player_id, int) and isinstance(season, int):
-            return (
-                ToolType.GET_PLAYER_STAT_SPLIT.value,
-                {"player_id": player_id, "season": season, "split_type": str(split_type)},
-            )
-
-        if "schedule" in query_lower and isinstance(team_id, int):
-            return (
-                ToolType.GET_TEAM_SCHEDULE.value,
-                {
-                    "team_id": team_id,
-                    "start_date": str(context.get("start_date", "2026-03-01")),
-                    "end_date": str(context.get("end_date", "2026-10-01")),
-                },
-            )
-
-        if "stat" in query_lower and isinstance(player_id, int) and isinstance(season, int):
-            return (
-                ToolType.GET_PLAYER_STAT_SPLIT.value,
-                {"player_id": player_id, "season": season, "split_type": str(split_type)},
-            )
-
+    def _select_tool(self, request: CopilotRequest) -> tuple[str, dict[str, Any]] | None:
+        ctx = request.context
+        if ctx is None:
+            return None
+        if ctx.game_pk is not None or ctx.game_id is not None:
+            return ToolType.GET_GAME_SUMMARY.value, {"game_pk": ctx.game_pk or ctx.game_id}
+        if ctx.team_id is not None and ctx.start_date and ctx.end_date:
+            return ToolType.GET_TEAM_SCHEDULE.value, {
+                "team_id": ctx.team_id, "start_date": ctx.start_date, "end_date": ctx.end_date,
+            }
+        if ctx.player_id is not None and ctx.season is not None:
+            return ToolType.GET_PLAYER_STAT_SPLIT.value, {
+                "player_id": ctx.player_id, "season": ctx.season, "split_type": ctx.split_type or "season",
+            }
         return None
 
-    def _format_tool_answer(self, tool_name: str, data: dict[str, Any]) -> str:
-        """Render a concise natural-language answer from tool output."""
-        if tool_name == ToolType.GET_GAME_SUMMARY.value:
-            home = data.get("home_team", {})
-            away = data.get("away_team", {})
-            status = data.get("status", {})
-            return (
-                f"{away.get('name', 'Away')} {away.get('runs', 0)} - "
-                f"{home.get('name', 'Home')} {home.get('runs', 0)}. "
-                f"Status: {status.get('detailed_state', 'Unknown')}."
-            )
-
-        if tool_name == ToolType.GET_TEAM_SCHEDULE.value:
-            count = data.get("games_count", 0)
-            start = data.get("start_date")
-            end = data.get("end_date")
-            return f"Found {count} games for team {data.get('team_id')} between {start} and {end}."
-
-        if tool_name == ToolType.GET_PLAYER_STAT_SPLIT.value:
-            stats = data.get("stats", {})
-            hr = stats.get("homeRuns", "N/A")
-            avg = stats.get("avg", "N/A")
-            rbi = stats.get("rbi", "N/A")
-            return (
-                f"Player {data.get('player_id')} {data.get('season')} "
-                f"{data.get('stats_group', 'hitting')} stats include HR={hr}, AVG={avg}, RBI={rbi}."
-            )
-
-        return "Tool execution completed successfully."
-
-    def _generate_rag_answer(
-        self,
-        query: str,
-        results: list[RetrievalResult],
-        max_tokens: int,
-        temperature: float,
-    ) -> tuple[str, ModelInfo, Optional[str]]:
-        """Generate a grounded answer from retrieved docs using Anthropic."""
-        if self.mock_llm_enabled:
-            return self._mock_rag_answer(query, results)
-
-        if not results:
-            return (
-                "I could not find enough supporting evidence in the current public corpus.",
-                ModelInfo(provider="anthropic", model_name=self.model),
-                "Evidence was weak; response marked uncertain",
-            )
-
-        context_blocks = []
-        for index, item in enumerate(results, start=1):
-            context_blocks.append(
-                f"[{index}] Title: {item.title}\nURL: {item.url}\nSection: {item.section}\nSnippet: {item.snippet}"
-            )
-
-        prompt = (
-            "You are a baseball analyst. Use only the provided sources to answer the user query. "
-            "If evidence is weak, say you are uncertain. Keep the answer concise.\n\n"
-            f"User query: {query}\n\n"
-            "Sources:\n"
-            + "\n\n".join(context_blocks)
-        )
-
-        generated_text, model_info, warning = self._call_llm_with_resilience(
-            prompt=prompt,
-            max_tokens=min(max_tokens, 700),
-            temperature=temperature,
-        )
-        if generated_text:
-            return (generated_text, model_info, warning)
-
-        fallback = " ".join(item.snippet for item in results[:2])
-        return (
-            f"I could not complete model synthesis, but retrieved evidence indicates: {fallback}",
-            model_info,
-            warning,
-        )
-
-    def _generate_hybrid_answer(
-        self,
-        query: str,
-        results: list[RetrievalResult],
-        tools_used: list[ToolCall],
-        tool_answer: str,
-        max_tokens: int,
-        temperature: float,
-    ) -> tuple[str, ModelInfo, Optional[str]]:
-        """
-        Generate a combined tool + doc answer using Anthropic.
-        
-        Provides explicit guidance on separating:
-        - Direct factual output from tools (game scores, player stats)
-        - Contextual/explanatory information from documents (rules, history)
-        
-        Falls back gracefully to tool answer if synthesis fails.
-        """
-        if self.mock_llm_enabled:
-            return self._mock_hybrid_answer(query, results, tools_used, tool_answer)
-
-        # Format document context with clear structure
-        context_blocks = []
-        for index, item in enumerate(results, start=1):
-            context_blocks.append(
-                f"[DOC {index}] Title: {item.title}\n"
-                f"URL: {item.url}\n"
-                f"Section: {item.section or 'N/A'}\n"
-                f"Content: {item.snippet}"
-            )
-
-        # Summarize tool invocations
-        tool_trace = "\n".join(
-            [
-                f"  {tool.tool_name}: {'✓ success' if tool.success else '✗ failed'} "
-                f"(cached={tool.cached}, {tool.latency_ms}ms)"
-                for tool in tools_used
-            ]
-        )
-
-        # Build prompt with explicit synthesis guidance
-        documents_section = "\n\n".join(context_blocks) if context_blocks else "(no documents retrieved)"
-        
-        prompt = (
-            "You are a baseball expert assistant. Your task is to synthesize a response combining:\n"
-            "1. Direct facts from live MLB data (tool output)\n"
-            "2. Explanatory context from baseball knowledge (documents)\n\n"
-            
-            "SYNTHESIS RULES:\n"
-            "- State tool facts directly: 'The score is ...' (from tool)\n"
-            "- Use documents for context: 'According to MLB rules, ...' (cite [DOC N])\n"
-            "- Separate facts from analysis: distinguish what happened vs why\n"
-            "- If documents don't support a claim, mark it as tool-only: 'The data shows ...'\n"
-            "- If synthesis fails, return the tool answer as-is\n\n"
-            
-            "USER QUERY:\n"
-            f"{query}\n\n"
-            
-            "LIVE DATA (from MLB StatsAPI):\n"
-            f"{tool_answer}\n"
-            f"Tool executions: {tool_trace or 'none'}\n\n"
-            
-            "REFERENCE DOCUMENTS (for context and rules):\n"
-            f"{documents_section}\n\n"
-            
-            "Generate your response now, clearly separating tool facts from document-backed explanations."
-        )
-
-        generated_text, model_info, warning = self._call_llm_with_resilience(
-            prompt=prompt,
-            max_tokens=min(max_tokens, 900),
-            temperature=temperature,
-        )
-        
-        if generated_text:
-            return (generated_text, model_info, warning)
-
-        # Graceful fallback: return tool answer if synthesis fails
-        fallback_warning = (
-            f"{warning}; returning tool answer without document synthesis"
-            if warning
-            else "Hybrid synthesis failed; returning tool answer"
-        )
-        return (tool_answer, model_info, fallback_warning)
-
-    def _call_llm_with_resilience(
-        self,
-        prompt: str,
-        max_tokens: int,
-        temperature: float,
-    ) -> tuple[Optional[str], ModelInfo, Optional[str]]:
-        """Call Anthropic with retries, bounded backoff, and optional fallback model."""
-        models = self._candidate_models()
-        deadline = self._model_deadline()
-        attempts_per_model = max(1, self.model_retries + 1)
-        failures: list[str] = []
-
-        for model_name in models:
-            text, model_info, model_failures, timed_out = self._attempt_model_with_retries(
-                model_name=model_name,
-                prompt=prompt,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                attempts_per_model=attempts_per_model,
-                deadline=deadline,
-            )
-            failures.extend(model_failures)
-
-            if text:
-                return (text, model_info, None)
-
-            if timed_out:
-                warning = self._build_failure_warning(failures, timed_out=True)
-                return (None, model_info, warning)
-
-        warning = self._build_failure_warning(failures, timed_out=False)
-        return (None, ModelInfo(provider="anthropic", model_name=models[-1]), warning)
-
-    def _candidate_models(self) -> list[str]:
-        """Return primary model and optional fallback model list."""
-        models = [self.model]
-        if self.fallback_model and self.fallback_model != self.model:
-            models.append(self.fallback_model)
-        return models
-
-    def _model_deadline(self) -> Optional[float]:
-        """Return absolute model stage deadline timestamp, if configured."""
-        if self.model_timeout_ms <= 0:
+    def _format_tool_answer(self, name: str, data: dict) -> str | None:
+        if not isinstance(data, dict):
             return None
-        return time.time() + (self.model_timeout_ms / 1000)
-
-    def _attempt_model_with_retries(
-        self,
-        model_name: str,
-        prompt: str,
-        max_tokens: int,
-        temperature: float,
-        attempts_per_model: int,
-        deadline: Optional[float],
-    ) -> tuple[Optional[str], ModelInfo, list[str], bool]:
-        """Attempt one model with bounded retries and backoff."""
-        failures: list[str] = []
-        model_info = ModelInfo(provider="anthropic", model_name=model_name)
-
-        for attempt in range(1, attempts_per_model + 1):
-            if self._deadline_expired(deadline):
-                return (None, model_info, failures, True)
-
-            try:
-                message = self.client.messages.create(
-                    model=model_name,
-                    max_tokens=max_tokens,
-                    messages=[{"role": "user", "content": prompt}],
-                )
-                usage = message.usage
-                content_text = "\n".join(
-                    block.text for block in message.content if hasattr(block, "text") and block.text
-                ).strip()
-                return (
-                    content_text,
-                    ModelInfo(
-                        provider="anthropic",
-                        model_name=model_name,
-                        prompt_tokens=usage.input_tokens,
-                        completion_tokens=usage.output_tokens,
-                        total_tokens=usage.input_tokens + usage.output_tokens,
-                    ),
-                    failures,
-                    False,
-                )
-            except Exception as exc:
-                error_detail = f"{exc.__class__.__name__}: {str(exc)}"
-                failures.append(f"{model_name} attempt {attempt}: {error_detail}")
-                if attempt == attempts_per_model:
-                    break
-
-                backoff_seconds = self._bounded_backoff_seconds(attempt, deadline)
-                if backoff_seconds is None:
-                    return (None, model_info, failures, True)
-                if backoff_seconds > 0:
-                    time.sleep(backoff_seconds)
-
-        return (None, model_info, failures, False)
-
-    def _deadline_expired(self, deadline: Optional[float]) -> bool:
-        """Return True when model deadline has elapsed."""
-        return deadline is not None and time.time() >= deadline
-
-    def _bounded_backoff_seconds(self, attempt: int, deadline: Optional[float]) -> Optional[float]:
-        """Return capped backoff by remaining deadline, or None when no time remains."""
-        backoff_seconds = (self.model_retry_backoff_ms / 1000) * (2 ** (attempt - 1))
-        if deadline is None:
-            return backoff_seconds
-
-        remaining = deadline - time.time()
-        if remaining <= 0:
+        if name == ToolType.GET_GAME_SUMMARY.value:
+            home, away = data.get("home_team") or {}, data.get("away_team") or {}
+            if not all(team.get("name") and team.get("runs") is not None for team in (home, away)):
+                return None
+            return (f"{away['name']} {away['runs']} - {home['name']} {home['runs']}. "
+                    f"Status: {(data.get('status') or {}).get('detailed_state', 'Unknown')}.")
+        if name == ToolType.GET_TEAM_SCHEDULE.value:
+            if data.get("games_count") is None:
+                return None
+            return (f"Found {data['games_count']} games for team {data.get('team_id')} "
+                    f"between {data.get('start_date')} and {data.get('end_date')}.")
+        stats = data.get("stats") or {}
+        if not isinstance(stats, dict):
             return None
-        return min(backoff_seconds, remaining)
-
-    def _build_failure_warning(self, failures: list[str], timed_out: bool) -> str:
-        """Build a concise warning from collected model invocation failures."""
-        prefix = "Model timeout budget exhausted" if timed_out else "Model synthesis failed after retries"
-        if not failures:
-            return prefix
-
-        summarized = "; ".join(failures[:4])
-        if len(failures) > 4:
-            summarized = f"{summarized}; +{len(failures) - 4} more"
-        return f"{prefix}: {summarized}"
-
-    def _mock_rag_answer(
-        self,
-        query: str,
-        results: list[RetrievalResult],
-    ) -> tuple[str, ModelInfo, Optional[str]]:
-        """Deterministic synthetic answer for local/testing runs without provider dependency."""
-        if self.mock_llm_latency_ms > 0:
-            time.sleep(self.mock_llm_latency_ms / 1000)
-
-        if not results:
-            return (
-                "Mock LLM: I could not find strong evidence in the local corpus for this query.",
-                ModelInfo(
-                    provider="anthropic",
-                    model_name=f"{self.model} (mock)",
-                    prompt_tokens=72,
-                    completion_tokens=20,
-                    total_tokens=92,
-                ),
-                None,
-            )
-
-        sources = ", ".join(item.title for item in results[:2])
-        answer = (
-            f"Mock LLM answer for query '{query}'. "
-            f"Based on retrieved sources: {sources}."
-        )
-        return (
-            answer,
-            ModelInfo(
-                provider="anthropic",
-                model_name=f"{self.model} (mock)",
-                prompt_tokens=180,
-                completion_tokens=64,
-                total_tokens=244,
-            ),
-            None,
-        )
-
-    def _mock_hybrid_answer(
-        self,
-        query: str,
-        results: list[RetrievalResult],
-        tools_used: list[ToolCall],
-        tool_answer: str,
-    ) -> tuple[str, ModelInfo, Optional[str]]:
-        """Deterministic synthetic hybrid answer combining tool and RAG context."""
-        if self.mock_llm_latency_ms > 0:
-            time.sleep(self.mock_llm_latency_ms / 1000)
-
-        doc_note = "no document evidence"
-        if results:
-            doc_note = ", ".join(item.title for item in results[:2])
-
-        tool_count = len(tools_used)
-        answer = (
-            f"Mock hybrid answer for query '{query}'. "
-            f"Tool summary: {tool_answer} "
-            f"Documents consulted: {doc_note}. "
-            f"Tools executed: {tool_count}."
-        )
-        return (
-            answer,
-            ModelInfo(
-                provider="anthropic",
-                model_name=f"{self.model} (mock)",
-                prompt_tokens=210,
-                completion_tokens=78,
-                total_tokens=288,
-            ),
-            None,
-        )
+        group = data.get("stats_group", "hitting")
+        fields = {"ERA": "era", "SO": "strikeOuts", "IP": "inningsPitched"} if group == "pitching" else {
+            "HR": "homeRuns", "AVG": "avg", "RBI": "rbi",
+        }
+        values = [f"{label}={stats[key]}" for label, key in fields.items() if stats.get(key) is not None]
+        if not values:
+            return None
+        return (f"Player {data.get('player_id')} {data.get('season')} {group} stats include "
+                + ", ".join(values) + ".")
 
 
 def get_copilot_service() -> CopilotService:
-    """
-    Factory for dependency injection.
-    
-    Usage: service = Depends(get_copilot_service)
-    """
     return CopilotService()

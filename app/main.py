@@ -13,12 +13,16 @@ import asyncio
 import logging
 import sys
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings, is_production
 from app.database import init_db, close_db
 from app.middleware import CSRFMiddleware
+from app.middleware.ai_request_limits import AIRequestLimitsMiddleware
 from app.routers import (
     auth,
     games,
@@ -131,6 +135,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # Pydantic's default error details include the offending input (possibly credentials).
+    if request.url.path.startswith("/analysis/"):
+        return JSONResponse(status_code=422, content={"detail": {"code": "invalid_ai_request"}})
+    return await request_validation_exception_handler(request, exc)
+
 # CORS configuration — allow your React Router frontend.
 # Credentials are sent cross-origin, so the origin list must stay an explicit
 # allowlist: "*" is invalid with allow_credentials=True and would be a hole.
@@ -156,6 +168,9 @@ app.add_middleware(
 # CSRF protection middleware
 # Validates X-CSRF-Token header matches csrf_token cookie on mutative requests
 app.add_middleware(CSRFMiddleware)
+
+# Starlette's last registered middleware runs first, before CSRF reads the body.
+app.add_middleware(AIRequestLimitsMiddleware)
 
 # Register routers (like Express Router or Remix route modules)
 app.include_router(auth.router)  # No prefix, routes are /auth/*
