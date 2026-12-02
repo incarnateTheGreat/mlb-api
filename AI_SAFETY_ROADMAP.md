@@ -201,17 +201,17 @@ the model, attempt (one-based per model), timeout/token limits, elapsed time, an
 provider request ID/stop reason/block metadata. `document_sources` lists only approved
 corpus source IDs, accompanied by evidence count/character totals; no passages are logged.
 
-| Stage | What it identifies |
-| --- | --- |
-| `request_serialization` / `client_initialization` | Local payload/client setup failure. |
-| `provider_request` | Network, provider HTTP error, or SDK decoding failure. |
-| `retry_backoff` / `provider_exhausted` | Retry delay or all attempts exhausted; `last_provider_error` retains safe last-error metadata. |
-| `response_metadata` / `usage_extraction` | Unexpected response metadata. |
-| `text_extraction` | Truncated or unusable text; inspect `stop_reason`. |
-| `synthesis_json_validation` | JSON syntax or answer schema failure; inspect `response_shape` and `validation_error_types`. |
-| `status_validation` | `missing_claims` or `contradictory_status`. |
-| `citation_validation` | `unknown_citation`; the actual model-supplied ID is not logged. |
-| `claim_validation` | `non_plain_text_claim` or `unsupported_numeric_literal`, with zero-based `claim_index`. |
+| Stage                                             | What it identifies                                                                             |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `request_serialization` / `client_initialization` | Local payload/client setup failure.                                                            |
+| `provider_request`                                | Network, provider HTTP error, or SDK decoding failure.                                         |
+| `retry_backoff` / `provider_exhausted`            | Retry delay or all attempts exhausted; `last_provider_error` retains safe last-error metadata. |
+| `response_metadata` / `usage_extraction`          | Unexpected response metadata.                                                                  |
+| `text_extraction`                                 | Truncated or unusable text; inspect `stop_reason`.                                             |
+| `synthesis_json_validation`                       | JSON syntax or answer schema failure; inspect `response_shape` and `validation_error_types`.   |
+| `status_validation`                               | `missing_claims` or `contradictory_status`.                                                    |
+| `citation_validation`                             | `unknown_citation`; the actual model-supplied ID is not logged.                                |
+| `claim_validation`                                | `non_plain_text_claim` or `unsupported_numeric_literal`, with zero-based `claim_index`.        |
 
 For example, `response_shape=markdown_fence` plus `validation_error_types=["json_invalid"]`
 at `synthesis_json_validation` confirms formatting rejection. An `object_like` shape alone
@@ -221,6 +221,14 @@ and credentials are never dumped. No raw-data logging switch is provided.
 
 These diagnostics do not relax synthesis validation or change fallback behavior. A model's
 valid `insufficient_evidence` response is not a failure and does not emit this warning.
+
+The December 2 synthesis log confirmed the Infield Fly document reached synthesis,
+but Markdown-fenced output failed JSON parsing. Policy and synthesis now share the
+same narrow envelope normalizer: one complete `json` or unlabelled code fence may be
+removed before schema validation. No JSON repair or extraction from prose is performed.
+Synthesis still forbids extra fields and enforces status, citation, and claim checks.
+On failure, `json_envelope_unwrapped` indicates whether normalization removed a fence;
+`response_shape` and character counts continue to describe the original output.
 
 ### Verification and limitations
 

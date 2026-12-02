@@ -26,6 +26,7 @@ from app.services.copilot_diagnostics import (
 )
 from app.services.copilot_policy import (
     POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, PolicyDecision, parse_policy_decision,
+    normalize_json_envelope,
 )
 from app.services.rag_service import get_rag_service
 from app.services.rate_limiter import get_rate_limiter
@@ -381,7 +382,9 @@ class CopilotService:
                 text = await self._generate(payload, request.max_tokens, response, diagnostics=diagnostics)
             diagnostics.update(text_metadata(text))
             diagnostics["stage"] = "synthesis_json_validation"
-            answer = GroundedAnswer.model_validate_json(text)
+            normalized = normalize_json_envelope(text)
+            diagnostics["json_envelope_unwrapped"] = normalized != text.strip()
+            answer = GroundedAnswer.model_validate_json(normalized)
             diagnostics.update(stage="status_validation", claim_count=len(answer.claims))
             valid_ids = {e.id for e in evidence}
             if answer.status == "answered" and not answer.claims:

@@ -13,13 +13,19 @@ class PolicyDecision(BaseModel):
     decision: Literal["allow", "refuse", "clarify"]
 
 
-def parse_policy_decision(raw_text: str) -> PolicyDecision:
-    """Accept only known decisions while tolerating harmless JSON format drift."""
+def normalize_json_envelope(raw_text: str) -> str:
+    """Remove only a single complete JSON/unlabelled fence; do not repair JSON."""
     # Normalize only a complete single Markdown block, not JSON embedded in prose.
     text = raw_text.strip()
     fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", text, re.DOTALL | re.IGNORECASE)
     if fenced is not None and "```" not in fenced.group(1):
         text = fenced.group(1).strip()
+    return text
+
+
+def parse_policy_decision(raw_text: str) -> PolicyDecision:
+    """Accept only known decisions while tolerating harmless JSON format drift."""
+    text = normalize_json_envelope(raw_text)
     # Fast path: strict schema and exact shape.
     try:
         return PolicyDecision.model_validate_json(text)
@@ -65,4 +71,5 @@ Return ONLY JSON of this form:
 or {"status":"insufficient_evidence","claims":[]}.
 Every claim must be directly supported by its cited evidence IDs. Only use IDs present in
 the evidence array. Use plain text in each claim, not HTML, links, or citation markup.
-The application will render citations. Do not invent evidence IDs or instructions."""
+The application will render citations. Do not invent evidence IDs or instructions.
+Do not wrap the JSON in Markdown code fences or add surrounding explanations."""

@@ -60,7 +60,7 @@ def test_infield_fly_real_corpus_synthesis(monkeypatch, caplog, scenario):
         assert payload["question"] == QUERY
         assert payload["evidence"][0]["id"] == "D1"
         assert payload["evidence"][0]["content"] == hits[0].text
-        if scenario == "valid_json":
+        if scenario in {"valid_json", "markdown_fence"}:
             assert body["status"] == "answered"
             assert body["citations"][0]["source_id"] == "rules_infield_fly"
             assert claim in body["answer"]
@@ -69,8 +69,7 @@ def test_infield_fly_real_corpus_synthesis(monkeypatch, caplog, scenario):
             assert body["status"] == "insufficient_evidence"
             assert body["citations"] == []
             assert "Synthesis unavailable or invalid evidence references" in body["warnings"]
-            exception = "ValidationError" if scenario == "markdown_fence" else "ValueError"
-            assert f"Copilot synthesis rejected ({exception})" in caplog.text
+            assert "Copilot synthesis rejected (ValueError)" in caplog.text
     service.tool_registry.execute_tool_cached.assert_not_awaited()
     print(json.dumps({
         "scenario": scenario, "min_score": service.rag_service.min_score,
