@@ -1,5 +1,6 @@
 """Week 3 RAG service: ingestion, chunking, vector retrieval, and citations."""
 
+import hashlib
 import math
 import re
 from dataclasses import dataclass
@@ -50,7 +51,7 @@ class RAGService:
         self.top_k = settings.rag_top_k
         self.min_score = settings.rag_min_score
         self.chunk_size = settings.rag_chunk_size_chars
-        self.chunk_overlap = settings.rag_chunk_overlap_chars
+        # Legacy overlap setting is not used: passages now preserve paragraph boundaries.
         self.corpus_dir = Path(__file__).resolve().parent.parent / "rag_corpus"
         self.query_cache: TTLCache = TTLCache(maxsize=300, ttl=180)
         self.validator = CorpusValidator()
@@ -80,15 +81,16 @@ class RAGService:
             title = approved["title"]
             url = approved["url"]
 
-            for index, chunk_text in enumerate(self._chunk_text(content)):
-                section = title
-                chunk_id = f"{source_id}:{index}"
+            for section, chunk_text in self._section_chunks(content):
+                # Stable across unrelated section insertions; changes when this passage changes.
+                digest = hashlib.sha256(chunk_text.encode("utf-8")).hexdigest()[:20]
+                chunk_id = f"{source_id}:{digest}"
                 chunks.append(
                     CorpusChunk(
                         chunk_id=chunk_id,
                         source_id=source_id,
                         title=title,
-                        url=url,
+                        url=approved.get("section_urls", {}).get(section.split(" > ")[-1], url),
                         section=section,
                         text=chunk_text,
                         vector=self._vectorize(chunk_text),
@@ -99,7 +101,7 @@ class RAGService:
         self._ingested = True
 
     def retrieve(self, query: str, top_k: Optional[int] = None) -> list[RetrievalResult]:
-        """Return top-k semantic matches for a query."""
+        """Return top-k lexical term-frequency cosine matches for a query."""
         self.ensure_ingested()
 
         cache_key = f"{query.strip().lower()}::{top_k or self.top_k}"
@@ -142,19 +144,65 @@ class RAGService:
         }
 
     def _chunk_text(self, text: str) -> list[str]:
-        """Chunk by character window with overlap for stable token budgets."""
-        normalized = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-        if len(normalized) <= self.chunk_size:
-            return [normalized]
+        """Compatibility helper for scripts; preserve whole paragraphs and headings."""
+        return [passage for _, passage in self._section_chunks(text)]
 
-        chunks: list[str] = []
-        start = 0
-        while start < len(normalized):
-            end = min(start + self.chunk_size, len(normalized))
-            chunks.append(normalized[start:end])
-            if end == len(normalized):
-                break
-            start = max(0, end - self.chunk_overlap)
+    def _pack_section(self, headings, paragraphs) -> list[tuple[str, str]]:
+        section = " > ".join(label for _, label in headings)
+        prefix = "\n".join("#" * level + " " + label for level, label in headings)
+        packed = prefix
+        has_body = False
+        chunks = []
+        for paragraph in paragraphs:
+            candidate = packed + "\n\n" + paragraph if packed else paragraph
+            if has_body and len(candidate) > self.chunk_size:
+                chunks.append((section, packed))
+                packed = prefix + "\n\n" + paragraph if prefix else paragraph
+            else:
+                packed = candidate
+            has_body = True
+        if has_body:
+            chunks.append((section, packed))
+        return chunks
+
+    @staticmethod
+    def _heading(line: str) -> tuple[int, str] | None:
+        parts = line.strip().split(maxsplit=1)
+        if len(parts) == 2 and 1 <= len(parts[0]) <= 6 and set(parts[0]) == {"#"}:
+            return len(parts[0]), parts[1]
+        return None
+
+    def _section_chunks(self, text: str) -> list[tuple[str, str]]:
+        """Pack paragraphs within a section. Oversized paragraphs remain intact.
+
+        chunk_size is a soft target; the orchestration context budget remains the
+        hard limit. Never sever a rule's condition mid-sentence to meet the target.
+        """
+        chunks: list[tuple[str, str]] = []
+        headings: list[tuple[int, str]] = []
+        paragraphs: list[str] = []
+        lines: list[str] = []
+
+        def flush_section():
+            if lines:
+                paragraphs.append(" ".join(lines))
+                lines.clear()
+            chunks.extend(self._pack_section(headings, paragraphs))
+            paragraphs.clear()
+
+        for line in text.splitlines():
+            heading = self._heading(line)
+            if heading:
+                flush_section()
+                level, label = heading
+                headings = [(depth, name) for depth, name in headings if depth < level]
+                headings.append((level, label))
+            elif line.strip():
+                lines.append(line.strip())
+            elif lines:
+                paragraphs.append(" ".join(lines))
+                lines.clear()
+        flush_section()
         return chunks
 
     def _extract_title(self, content: str, fallback: str) -> str:

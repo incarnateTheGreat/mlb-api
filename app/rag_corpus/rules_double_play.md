@@ -1,29 +1,13 @@
-# Double Play Rule
+# Double Plays and Force Plays
 
-## Definition
+## Double play definition and example
 
-A double play is when the defensive team records two outs on the same play. Double plays are common in baseball and can end a half-inning or momentum shift dramatically.
+A double play records two offensive outs during the same continuous play. A common example starts with a runner on first: a ground ball is thrown to second to retire that runner, then to first to retire the batter-runner. The defense needs fewer than two outs at the start to record both outs. A double play need not involve two force outs or even a ground ball.
 
-## Types of Double Plays
+## Force plays and the order of outs
 
-### Force Double Play (Most Common)
+A force exists when a runner must leave a base because the batter becomes a runner and removes that runner's right to occupy it. The defense can retire a forced runner by holding the ball while touching the next base before the runner arrives, or by tagging the runner. If the defense first retires a trailing runner, the force on a runner ahead can disappear. For example, retiring the batter-runner at first before retiring the runner from first removes the force at second; a tag is then needed there.
 
-- Runner must advance to the next base (due to batter putting ball in play)
-- Fielder can record an out by touching the base with the ball or tagging the runner
-- Example: Runner on first, ground ball hit, fielder steps on second for force out, throws to first for second out
+## Catches, appeals, and unassisted plays
 
-### Tag Double Play
-
-- Both outs recorded by tagging runners
-- Example: Runner on first, ground ball to shortstop, shortstop tags runner going to second, then throws to first baseman who tags batter/runner going to first
-
-### Unassisted Double Play
-
-- One fielder records both outs without help
-- Rare but possible: fielder catches line drive (out 1) then tags runner who left base early (out 2)
-
-## Significance
-
-Double plays are highly valued defensively as they quickly end offensive opportunities. A team's ability to "turn two" (complete a force double play, especially on a ground ball with runners in scoring position) is a key defensive metric.
-
-Source: Official Baseball Rules, Rule 2.00 and Rules 5-6.
+A caught fly or line drive can start a double play if another runner is then retired for failing to retouch a base or while attempting to advance. Retiring a runner for leaving before a catch requires the appropriate appeal; the catch alone does not automatically produce a second out. An unassisted double play means one fielder records both outs without another fielder's assistance.

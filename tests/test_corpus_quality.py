@@ -1,0 +1,142 @@
+"""Offline corpus/retrieval regressions; not a model semantic-accuracy evaluation."""
+
+import pytest
+
+from app.services.corpus_ingestion import APPROVED_SOURCES, RULEBOOK_2026_URL, CorpusValidator
+from app.services.rag_service import RAGService
+from tests.test_copilot_service import offline_service
+
+
+@pytest.fixture
+def rag(monkeypatch):
+    service = offline_service(monkeypatch)
+    monkeypatch.setattr("app.services.rag_service.get_settings", lambda: service.settings)
+    return RAGService()
+
+
+@pytest.mark.parametrize("query,source,phrase", [
+    ("Explain the infield fly rule.", "rules_infield_fly", "fewer than two outs"),
+    ("Does an infield fly apply with a runner on first alone?", "rules_infield_fly", "first alone is not enough"),
+    ("Must runners tag up on an infield fly that is not caught?", "rules_infield_fly", "if it is not caught"),
+    ("What happens on an uncaught third strike?", "rules_strikes_balls", "first base is unoccupied or when there are two outs"),
+    ("Can a caught foul tip be strike three?", "rules_strikes_balls", "even with two strikes"),
+    ("Does retiring a trailing runner remove the force play?", "rules_double_play", "force on a runner ahead can disappear"),
+    ("Does FIP use strikes or strikeouts?", "stats_sabermetrics", "strikeouts, walks, hit-by-pitches, and home runs"),
+    ("How do I calculate OPS from OBP and SLG?", "stats_sabermetrics", ".350 and SLG of .450"),
+    ("How does pitching WAR differ by provider?", "stats_sabermetrics", "Baseball-Reference uses runs allowed"),
+    ("Was the 1903 World Series best of seven?", "history_world_series", "1903 as a best-of-nine"),
+    ("Why was no World Series played in 1994?", "history_world_series", "1994 World Series was not played"),
+    ("How many Wild Card teams qualify since 2022?", "structure_league_teams", "three Wild Card teams"),
+    ("Are teams reseeded after the Wild Card Series?", "structure_league_teams", "not reseeded"),
+    ("What scope and qualifications are needed for batting average records?", "history_records_achievements", "minimum playing-time qualifications"),
+])
+def test_questions_retrieve_supporting_passage(rag, query, source, phrase):
+    results = rag.retrieve(query)
+    assert any(hit.source_id == source and phrase in hit.text for hit in results), [
+        (hit.source_id, hit.section, round(hit.score, 3)) for hit in results
+    ]
+
+
+def test_paragraphs_and_section_labels_survive_small_chunk_target(rag):
+    rag.chunk_size = 60
+    paragraph = "A condition must remain with its exception. " * 5
+    chunks = rag._section_chunks("# Rule\n\n## Conditions\n\n" + paragraph + "\n\n## Example\n\nExample text.")
+    assert len(chunks) == 2
+    assert chunks[0][0] == "Rule > Conditions"
+    assert paragraph.strip() in chunks[0][1]
+    assert len(chunks[0][1]) > rag.chunk_size  # A soft target, never a sentence cut.
+    assert chunks[1][0] == "Rule > Example"
+
+
+def test_chunk_ids_stable_when_unrelated_section_added(rag, tmp_path):
+    rag.corpus_dir = tmp_path
+    path = tmp_path / "rules_infield_fly.md"
+    path.write_text("# Rule\n\n## Conditions\n\nOriginal paragraph.", encoding="utf-8")
+    rag.ensure_ingested()
+    original = rag._chunks[0].chunk_id
+    path.write_text(path.read_text() + "\n\n## Example\n\nNew paragraph.", encoding="utf-8")
+    rag._ingested = False
+    rag.ensure_ingested()
+    assert rag._chunks[0].chunk_id == original
+    assert len({chunk.chunk_id for chunk in rag._chunks}) == 2
+
+
+def test_metadata_does_not_invent_public_domain_or_rulebook_year(rag):
+    validator = CorpusValidator()
+    for source in APPROVED_SOURCES:
+        metadata = validator.build_metadata(source)
+        assert metadata.license_type == "reference_only"
+        assert metadata.version == ("2026" if source == "rules_designated_hitter" else None)
+        assert validator.validate_source(source, vars(metadata)) == (True, [])
+    rag.ensure_ingested()
+    assert {chunk.source_id for chunk in rag._chunks} == set(APPROVED_SOURCES)
+    assert all(chunk.section for chunk in rag._chunks)
+
+
+def test_section_citation_uses_relevant_reference(rag):
+    hits = rag.retrieve("OPS OBP SLG slugging")
+    ops = next(hit for hit in hits if "OPS:" in hit.section)
+    assert ops.url.endswith("on-base-plus-slugging")
+
+
+def test_unverified_leaderboard_numbers_are_not_evidence(rag):
+    text = (rag.corpus_dir / "history_records_achievements.md").read_text()
+    assert "does not supply a complete current leaderboard" in text
+    assert ".424" not in text
+    assert ".366" not in text
+    # Retrieval may return methodological guidance, but it contains no winner.
+    hits = rag.retrieve("Who holds the highest career batting average record?")
+    assert hits
+    assert not any("Ty Cobb" in hit.text or "Rogers Hornsby" in hit.text for hit in hits)
+
+
+@pytest.mark.parametrize("query,source,phrase,url", [
+    ("Can a starting pitcher remain as DH after being replaced on the mound?",
+     "rules_designated_hitter", "may remain as DH but may not pitch again", RULEBOOK_2026_URL + "#page=77"),
+    ("Can a starting pitcher keep pitching after being replaced as DH?",
+     "rules_designated_hitter", "may keep pitching but may no longer bat for himself", RULEBOOK_2026_URL + "#page=77"),
+    ("Can a substitute inherit the starting pitcher DH exception?",
+     "rules_designated_hitter", "only on the initial lineup card", RULEBOOK_2026_URL + "#page=77"),
+    ("Does moving the pitcher DH to another defensive position end the DH?",
+     "rules_designated_hitter", "defensive position other than pitcher", RULEBOOK_2026_URL + "#page=77"),
+    ("Does a pinch runner replacing the DH become the new DH?",
+     "rules_designated_hitter", "becomes the new DH", RULEBOOK_2026_URL + "#page=75"),
+    ("When did MLB adopt the universal designated hitter in both leagues?",
+     "rules_designated_hitter", "2022 season", "https://www.mlb.com/news/mlb-rule-changes-for-2022"),
+    ("Is an uncaught foul bunt with two strikes a strikeout?",
+     "rules_strikes_balls", "uncaught foul bunt on the third strike is scored as a strikeout", RULEBOOK_2026_URL + "#page=145"),
+    ("Is a caught foul bunt with two strikes scored as a strikeout?",
+     "rules_strikes_balls", "caught foul fly, not a strikeout", RULEBOOK_2026_URL + "#page=145"),
+    ("Does an untouched infield fly rolling foul before first base count?",
+     "rules_infield_fly", "foul ball, not an infield-fly out", RULEBOOK_2026_URL + "#page=166"),
+    ("Can an outfielder catch an infield fly?",
+     "rules_infield_fly", "An outfielder may make the catch", RULEBOOK_2026_URL + "#page=166"),
+    ("When can runners tag up on an infield fly after first touch?",
+     "rules_infield_fly", "after the ball is first touched", RULEBOOK_2026_URL + "#page=166"),
+    ("Who holds the MLB single-season hits record?",
+     "history_records_achievements", "262 hits", "https://baseballhall.org/hall-of-famers/suzuki-ichiro"),
+    ("How many career strikeouts did Nolan Ryan have?",
+     "history_records_achievements", "5,714 regular-season strikeouts", "https://baseballhall.org/hall-of-famers/ryan-nolan"),
+    ("Who holds the career pitching wins record?",
+     "history_records_achievements", "511 pitching wins", "https://baseballhall.org/hall-of-famers/young-cy"),
+    ("Does Mariano Rivera's 652 saves include his postseason saves?",
+     "history_records_achievements", "separately reports 42 postseason saves", "https://baseballhall.org/hall-of-famers/rivera-mariano"),
+    ("How many plate appearances qualify for a batting title?",
+     "history_records_achievements", "502 plate appearances", RULEBOOK_2026_URL + "#page=156"),
+    ("Can a player short of the plate appearance minimum win a batting title?",
+     "history_records_achievements", "adding hitless at-bats for the shortfall", RULEBOOK_2026_URL + "#page=156"),
+])
+def test_remaining_document_conditions_and_sources(rag, query, source, phrase, url):
+    hits = rag.retrieve(query)
+    assert any(hit.source_id == source and phrase in hit.text and hit.url == url for hit in hits), [
+        (hit.source_id, hit.section, round(hit.score, 3)) for hit in hits
+    ]
+
+
+def test_record_passages_keep_scope_and_review_date(rag):
+    rag.ensure_ingested()
+    records = [chunk for chunk in rag._chunks if chunk.url.startswith("https://baseballhall.org/")]
+    assert len(records) == 4
+    for record in records:
+        assert "December 2, 2026" in record.text
+        assert "regular-season" in record.text or "regular season" in record.text

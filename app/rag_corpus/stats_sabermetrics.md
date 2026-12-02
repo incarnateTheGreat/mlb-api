@@ -1,38 +1,17 @@
-# Sabermetrics and Advanced Baseball Statistics
+# Sabermetrics and Baseball Statistics
 
-## Introduction
+## WAR: wins above replacement
 
-Sabermetrics is the empirical analysis of baseball using statistics. The term comes from the Society for American Baseball Research (SABR). Modern baseball teams rely heavily on sabermetric analysis for player evaluation, strategy, and roster construction.
+Wins Above Replacement (WAR) estimates a player's value in wins relative to a replacement-level player, not an average player. Position-player WAR incorporates batting, baserunning, fielding, and positional and league adjustments. Pitching WAR differs by provider: FanGraphs uses FIP in its pitching calculation, while Baseball-Reference uses runs allowed per nine innings with adjustments. WAR is an estimate, not a literal count of games a player personally won. Identify the provider before comparing values.
 
-## Key Sabermetric Metrics
+## OPS: on-base plus slugging
 
-### WAR (Wins Above Replacement)
+On-base Plus Slugging (OPS) is OBP + SLG: on-base percentage plus slugging percentage. It combines reaching base with hitting for extra bases. Worked example: an OBP of .350 and SLG of .450 produce an OPS of .800. This is illustrative, not a player's reported performance. OPS is not itself adjusted for park or era, so a fixed label such as '.800 is always above average' is not reliable across contexts.
 
-- Measures a player's contribution in wins compared to a replacement player
-- Encompasses batting, baserunning, fielding, and pitching
-- Example: A player with 5 WAR contributed about 5 more wins than a replacement player would have
-- Generally: 2+ WAR is valuable, 4+ is All-Star caliber, 8+ is elite
+## FIP: fielding independent pitching
 
-### OPS (On-base Plus Slugging)
+Fielding Independent Pitching (FIP) focuses on strikeouts, walks, hit-by-pitches, and home runs, rather than results on balls put into the field of play. Strikeouts are not the same as individual strikes thrown. FIP is expressed on an ERA-like scale and uses innings pitched and a scaling constant. Lower FIP generally indicates better performance in these components. FIP is not a guarantee of future ERA and does not measure every aspect of pitching or defense; compare it with ERA and the sample size rather than treating either as infallible.
 
-- Combines On-Base Percentage (OBP) and Slugging Percentage (SLG)
-- Measures offensive production efficiency
-- Example: .800 OPS is above average, .900+ is excellent
+## Exit velocity and launch angle
 
-### FIP (Fielding Independent Pitching)
-
-- Measures pitcher skill independent of team defense
-- Based on strikes, walks, and home runs only
-- Provides clearer picture of pitcher performance than ERA
-
-### Exit Velocity and Launch Angle
-
-- Exit velocity: Speed of ball off batter's bat (measured in mph)
-- Launch angle: Angle at which ball leaves bat (measured in degrees)
-- Analytics tools use these to predict hit success
-
-## Impact on Modern Baseball
-
-Sabermetrics has transformed player evaluation, game strategy, roster composition, and training methods. Teams now employ data science departments to analyze and apply these metrics competitively.
-
-Source: Society for American Baseball Research (SABR), MLB Advanced Media.
+Exit velocity measures the ball's speed immediately after contact, commonly in miles per hour. Launch angle is its vertical departure angle, measured in degrees. These describe contact quality and batted-ball shape, not a guaranteed hit or home run. Average readings can hide different distributions of contact; they should not be treated as certainty about the next plate appearance.

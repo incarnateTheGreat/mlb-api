@@ -248,7 +248,8 @@ Do not treat this as proof of hallucination elimination or jailbreak resistance:
   not verify statistic associations, spelled-out numbers, arithmetic, causation, or rankings.
 - Delimited/JSON evidence is not a security sandbox. Retrieved instructions may still
   influence model output; the backend capability boundary must remain independent.
-- Similarity is relevance, not factual truth. Current corpus facts have not been audited yet.
+- Similarity is relevance, not factual truth. Corpus corrective passes are documented
+  in [CORPUS_AUDIT.md](CORPUS_AUDIT.md); human factual/rights reviews remain pending.
 - Full passage budgeting is currently character-based, not tokenizer-based. Retrieval
   remains small, synchronous, in-memory lexical search (no vector DB yet).
 - Tool evidence remains a concise bounded fact summary, not the complete structured
@@ -258,12 +259,19 @@ Do not treat this as proof of hallucination elimination or jailbreak resistance:
 
 ## Next milestone — existing corpus quality
 
+**In progress (December 2):** corrective passes now cover all eight documents, including
+2026 rulebook verification of DH, foul-bunt, Infield Fly, and batting-title details;
+four scoped Hall of Fame-sourced records; reference metadata fixes; paragraph/section
+chunking; and 31 question-to-passage regression cases. See [CORPUS_AUDIT.md](CORPUS_AUDIT.md).
+The full milestone is not complete; legal permission and live semantic quality are
+not established by the automated checks.
+
 - [ ] Audit all eight documents against authoritative permitted sources.
-- [ ] Correct factual errors (including strikes vs. strikeouts in FIP).
+- [x] Correct identified factual errors (including strikes vs. strikeouts in FIP).
 - [ ] Add definitions, conditions, exceptions, and carefully labelled examples.
 - [ ] Record sources, attribution/usage permissions, review date, content version/hash,
       and effective seasons. Exclude unreviewed and superseded material.
-- [ ] Introduce meaningful section-based chunking and stable evidence identifiers.
+- [x] Introduce meaningful section-based chunking and stable chunk identifiers.
 - [ ] Add question-to-source cases: answerable, paraphrased, ambiguous, unsupported,
       misleading-premise, and season-dependent questions.
 - [ ] Verify factual support and abstention rather than only citation presence.

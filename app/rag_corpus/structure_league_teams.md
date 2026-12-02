@@ -1,33 +1,21 @@
-# MLB League Structure and Teams
+# MLB League Structure and Postseason
 
-## Overview
+## Leagues and divisions
 
-Major League Baseball (MLB) consists of 30 teams divided into two leagues: the American League (AL) and the National League (NL). Each league has three geographic divisions.
+At the December 2026 review, MLB has 30 clubs: 15 in the American League and 15 in the National League. Each league has East, Central, and West divisions, with five clubs per division. League membership is not the same as division membership. Team names, ballparks, and future relocation plans require season-specific references; this overview does not assert a future home city for the Athletics.
 
-## League and Division Structure
+## Regular season and schedule scope
 
-### American League (AL)
+A standard full MLB regular-season schedule has 162 games per club, normally 81 home and 81 away. Scheduled games are not a guarantee that every club finishes with exactly that many games played: cancellations and exceptional seasons can affect totals. Opponent allocations and calendar dates vary by season. Use the schedule tool rather than assuming a fixed number of games against division opponents.
 
-1. AL East: Baltimore Orioles, Boston Red Sox, New York Yankees, Tampa Bay Rays, Toronto Blue Jays
-2. AL Central: Chicago White Sox, Cleveland Guardians, Detroit Tigers, Kansas City Royals, Minnesota Twins
-3. AL West: Houston Astros, Los Angeles Angels, Oakland Athletics, Seattle Mariners, Texas Rangers
+## Postseason qualification since 2022
 
-### National League (NL)
+Under the postseason format introduced in 2022, 12 teams qualify: six from each league. Each league contributes three division winners and three Wild Card teams. Wild Cards are the three remaining teams with the best records, subject to the applicable tiebreakers. The two highest-seeded division winners in each league receive a bye to the Division Series. These rules should not be applied to seasons before 2022.
 
-1. NL East: Atlanta Braves, Miami Marlins, New York Mets, Philadelphia Phillies, Washington Nationals
-2. NL Central: Chicago Cubs, Cincinnati Reds, Milwaukee Brewers, Pittsburgh Pirates, St. Louis Cardinals
-3. NL West: Arizona Diamondbacks, Colorado Rockies, Los Angeles Dodgers, San Diego Padres, San Francisco Giants
+## Wild Card Series and bracket since 2022
 
-## Regular Season
+The Wild Card round uses best-of-three series, not a single elimination game. In each league, seed 3 hosts seed 6 and seed 4 hosts seed 5; all games are at the higher seed's park. Teams are not reseeded afterward. Seed 1 faces the winner of the 4-versus-5 series, and seed 2 faces the winner of the 3-versus-6 series. Two wins advance a team from a best-of-three series.
 
-- Season runs from late March/early April through September
-- Each team plays 162 games (81 home, 81 away)
-- Teams play more games against division rivals (19 games) than other divisions
-- First-place team in each division qualifies for postseason
+## Later postseason rounds
 
-## Postseason
-
-- Wild Card teams (up to 2 per league) also make playoffs
-- Format: Division Series (best-of-5), League Championship Series (best-of-7), World Series (best-of-7)
-
-Source: MLB Official Organization, mlb.com.
+The Division Series is best-of-five: three wins advance a team. The League Championship Series and World Series are best-of-seven: four wins win the series. These are maximum lengths, not mandatory numbers of games. The championship and earlier postseason rounds have used different formats historically; identify the season before interpreting an older bracket.

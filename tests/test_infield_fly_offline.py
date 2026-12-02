@@ -24,10 +24,11 @@ def test_infield_fly_real_corpus_synthesis(monkeypatch, caplog, scenario):
     assert hits
     assert hits[0].source_id == "rules_infield_fly"
     claim = "The infield fly rule applies when there are runners on first and second, or bases loaded, with fewer than two outs."
-    assert claim in hits[0].text
+    supporting_index = next(index for index, hit in enumerate(hits) if claim in hit.text)
+    supporting_id = f"D{supporting_index + 1}"
 
     answer = {"status": "answered", "claims": [{
-        "text": claim, "evidence_ids": ["D999" if scenario == "unknown_citation" else "D1"],
+        "text": claim, "evidence_ids": ["D999" if scenario == "unknown_citation" else supporting_id],
     }]}
     text = json.dumps(answer)
     if scenario == "markdown_fence":
@@ -60,6 +61,7 @@ def test_infield_fly_real_corpus_synthesis(monkeypatch, caplog, scenario):
         assert payload["question"] == QUERY
         assert payload["evidence"][0]["id"] == "D1"
         assert payload["evidence"][0]["content"] == hits[0].text
+        assert claim in payload["evidence"][supporting_index]["content"]
         if scenario in {"valid_json", "markdown_fence"}:
             assert body["status"] == "answered"
             assert body["citations"][0]["source_id"] == "rules_infield_fly"
