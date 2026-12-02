@@ -1,10 +1,24 @@
-"""Allowlisted policy diagnostics; never serialize provider bodies or exceptions."""
+"""Allowlisted AI diagnostics; never serialize provider bodies or exceptions."""
 
 import json
 import re
 
 import anthropic
 from pydantic import ValidationError
+
+from app.services.corpus_ingestion import APPROVED_SOURCES
+
+
+def evidence_metadata(evidence) -> dict:
+    """Log approved corpus identifiers and counts, never passages or tool inputs."""
+    sources = {item.citation.source_id for item in evidence
+               if item.citation.source_type == "document"}
+    return {
+        "evidence_count": len(evidence),
+        "evidence_chars": sum(len(item.content) for item in evidence),
+        "document_sources": sorted(source for source in sources if source in APPROVED_SOURCES),
+        "unknown_document_source_count": len(sources.difference(APPROVED_SOURCES)),
+    }
 
 
 def safe_label(value: object) -> str:

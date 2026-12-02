@@ -189,6 +189,39 @@ The public response remains HTTP 503 with `policy_unavailable`, and failures sti
 prevent tools, retrieval, and synthesis. These diagnostics do not themselves fix
 the deployed decoding failure; retest after deploying and inspect the new stage.
 
+### Diagnosing synthesis failures on Railway
+
+Keep `COPILOT_MOCK_LLM_ENABLED=false`. The mock-synthesis shortcut skips output parsing
+and evidence validation; it cannot diagnose production synthesis failures. Do not enable
+the local trace endpoint in production or HTTP/SDK debug logging to inspect raw output.
+
+Search Deploy Logs for `Copilot synthesis rejected` / `copilot_synthesis_failure`, then
+match `diagnostics.request_id` to the request ID in the API response. Failure logs include
+the model, attempt (one-based per model), timeout/token limits, elapsed time, and available
+provider request ID/stop reason/block metadata. `document_sources` lists only approved
+corpus source IDs, accompanied by evidence count/character totals; no passages are logged.
+
+| Stage | What it identifies |
+| --- | --- |
+| `request_serialization` / `client_initialization` | Local payload/client setup failure. |
+| `provider_request` | Network, provider HTTP error, or SDK decoding failure. |
+| `retry_backoff` / `provider_exhausted` | Retry delay or all attempts exhausted; `last_provider_error` retains safe last-error metadata. |
+| `response_metadata` / `usage_extraction` | Unexpected response metadata. |
+| `text_extraction` | Truncated or unusable text; inspect `stop_reason`. |
+| `synthesis_json_validation` | JSON syntax or answer schema failure; inspect `response_shape` and `validation_error_types`. |
+| `status_validation` | `missing_claims` or `contradictory_status`. |
+| `citation_validation` | `unknown_citation`; the actual model-supplied ID is not logged. |
+| `claim_validation` | `non_plain_text_claim` or `unsupported_numeric_literal`, with zero-based `claim_index`. |
+
+For example, `response_shape=markdown_fence` plus `validation_error_types=["json_invalid"]`
+at `synthesis_json_validation` confirms formatting rejection. An `object_like` shape alone
+does not prove valid JSON. Validation errors contain only types/counts, never Pydantic
+input values, field names, messages, or tracebacks. Raw answers, prompts, tool inputs,
+and credentials are never dumped. No raw-data logging switch is provided.
+
+These diagnostics do not relax synthesis validation or change fallback behavior. A model's
+valid `insufficient_evidence` response is not a failure and does not emit this warning.
+
 ### Verification and limitations
 
 Initial verification: **648 non-integration tests passed, 3 integration tests deselected**.

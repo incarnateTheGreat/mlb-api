@@ -22,7 +22,7 @@ from app.models.analysis import (
     Citation, CopilotRequest, CopilotResponse, ModelInfo, TimingInfo, ToolCall,
 )
 from app.services.copilot_diagnostics import (
-    exception_metadata, message_metadata, safe_label, text_metadata,
+    evidence_metadata, exception_metadata, message_metadata, safe_label, text_metadata,
 )
 from app.services.copilot_policy import (
     POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, PolicyDecision, parse_policy_decision,
@@ -362,64 +362,98 @@ class CopilotService:
                 text="Mock synthesis: evidence was retrieved; no factual answer was generated.",
                 evidence_ids=[item.id for item in evidence],
             )])
-        payload = json.dumps({
-            "question": request.query,
-            "tool_data_available": tool_ok,
-            "evidence": [{"id": e.id, "type": e.citation.source_type, "content": e.content}
-                         for e in evidence],
-        })
+        start = time.monotonic()
+        diagnostics = {
+            "event": "copilot_synthesis_failure", "request_id": response.request_id,
+            "model": safe_label(self.model), "stage": "request_serialization",
+            "timeout_ms": self.settings.copilot_model_timeout_ms,
+            "max_tokens": min(request.max_tokens, self.settings.copilot_max_tokens),
+            **evidence_metadata(evidence),
+        }
         try:
+            payload = json.dumps({
+                "question": request.query,
+                "tool_data_available": tool_ok,
+                "evidence": [{"id": e.id, "type": e.citation.source_type, "content": e.content}
+                             for e in evidence],
+            })
             async with asyncio.timeout(self.settings.copilot_model_timeout_ms / 1000):
-                text = await self._generate(payload, request.max_tokens, response)
+                text = await self._generate(payload, request.max_tokens, response, diagnostics=diagnostics)
+            diagnostics.update(text_metadata(text))
+            diagnostics["stage"] = "synthesis_json_validation"
             answer = GroundedAnswer.model_validate_json(text)
+            diagnostics.update(stage="status_validation", claim_count=len(answer.claims))
             valid_ids = {e.id for e in evidence}
             if answer.status == "answered" and not answer.claims:
+                diagnostics["rejection_reason"] = "missing_claims"
                 raise ValueError("Missing claims")
             if answer.status == "insufficient_evidence" and answer.claims:
+                diagnostics["rejection_reason"] = "contradictory_status"
                 raise ValueError("Contradictory status")
+            diagnostics["stage"] = "citation_validation"
             if any(eid not in valid_ids for claim in answer.claims for eid in claim.evidence_ids):
+                diagnostics["rejection_reason"] = "unknown_citation"
                 raise ValueError("Unknown citation")
-            self._check_claims(answer, evidence)
+            diagnostics["stage"] = "claim_validation"
+            self._check_claims(answer, evidence, diagnostics=diagnostics)
             return answer
         except Exception as exc:
-            logger.warning("Copilot synthesis rejected (%s)", type(exc).__name__)
+            diagnostics.update(exception_metadata(exc))
+            diagnostics["elapsed_ms"] = self._elapsed(start)
+            logger.warning("Copilot synthesis rejected (%s) diagnostics=%s",
+                           type(exc).__name__, json.dumps(diagnostics, sort_keys=True))
             response.warnings.append("Synthesis unavailable or invalid evidence references")
             return None
 
     @staticmethod
-    def _check_claims(answer: GroundedAnswer, evidence: list[Evidence]) -> None:
+    def _check_claims(answer: GroundedAnswer, evidence: list[Evidence], *, diagnostics=None) -> None:
         """Necessary checks, not a proof of entailment or protection against all injections."""
+        diagnostics = diagnostics if diagnostics is not None else {}
         lookup = {e.id: e.content for e in evidence}
-        for claim in answer.claims:
+        for index, claim in enumerate(answer.claims):
+            diagnostics["claim_index"] = index
             if not claim.text.strip() or re.search(r"https?://|<[^>]+>", claim.text, re.IGNORECASE):
+                diagnostics["rejection_reason"] = "non_plain_text_claim"
                 raise ValueError("Claims must be plain text without links or markup")
             cited_text = " ".join(lookup[eid] for eid in claim.evidence_ids)
             # Prevent novel numeric literals. This does NOT verify which statistic a number describes.
             numeric_literals = r"(?<!\w)(?:\d+(?:\.\d+)?|\.\d+)(?!\w)"
             available_numbers = set(re.findall(numeric_literals, cited_text))
             if not set(re.findall(numeric_literals, claim.text)).issubset(available_numbers):
+                diagnostics["rejection_reason"] = "unsupported_numeric_literal"
                 raise ValueError("Unsupported numeric literal")
 
-    async def _generate(self, payload, max_tokens, response) -> str:
+    async def _generate(self, payload, max_tokens, response, *, diagnostics=None) -> str:
+        diagnostics = diagnostics if diagnostics is not None else {}
         models = list(dict.fromkeys(filter(None, [self.model, self.settings.copilot_fallback_model])))
         for model in models:
             for attempt in range(max(1, self.model_retries + 1)):
+                diagnostics.update(model=safe_label(model), attempt=attempt + 1, stage="client_initialization")
                 try:
-                    message = await self._get_client().messages.create(
+                    client = self._get_client()
+                    diagnostics["stage"] = "provider_request"
+                    message = await client.messages.create(
                         model=model, max_tokens=min(max_tokens, self.settings.copilot_max_tokens),
                         system=SYNTHESIS_SYSTEM_PROMPT,
                         messages=[{"role": "user", "content": payload}],
                     )
+                    diagnostics["stage"] = "response_metadata"
+                    diagnostics.update(message_metadata(message))
+                    diagnostics["stage"] = "usage_extraction"
                     response.model_info = ModelInfo(
                         model_name=model, prompt_tokens=message.usage.input_tokens,
                         completion_tokens=message.usage.output_tokens,
                         total_tokens=message.usage.input_tokens + message.usage.output_tokens,
                     )
+                    diagnostics["stage"] = "text_extraction"
                     return self._message_text(message)
                 except (anthropic.APIConnectionError, anthropic.RateLimitError,
-                        anthropic.InternalServerError):
+                        anthropic.InternalServerError) as exc:
+                    diagnostics["last_provider_error"] = exception_metadata(exc)
                     if attempt < self.model_retries:
+                        diagnostics["stage"] = "retry_backoff"
                         await asyncio.sleep(min(5, self.model_retry_backoff_ms / 1000 * 2 ** attempt))
+        diagnostics["stage"] = "provider_exhausted"
         raise CopilotUnavailable("provider_unavailable")
 
     @staticmethod
