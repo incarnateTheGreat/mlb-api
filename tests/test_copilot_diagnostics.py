@@ -39,7 +39,7 @@ async def assert_closed(service):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body,shape", [
     ("", "empty"),
-    (f"```json\n{{\"decision\":\"allow\",\"private\":\"{SECRET}\"}}\n```", "markdown_fence"),
+    (f"```json\n{{\"decision\":\"allow\",\"private\":\"{SECRET}\"\n```", "markdown_fence"),
     (f'{{"decision": "{SECRET}"', "object_like"),
     (f"[{SECRET}", "array_like"),
     (SECRET, "other"),

@@ -156,14 +156,14 @@ Search **Deploy Logs** for `Copilot policy unavailable` or `copilot_policy_failu
 The warning contains a single-line `diagnostics` JSON object, even with the existing
 plain-text log formatter. HTTP access logs alone cannot identify the cause.
 
-| `stage` | Meaning / next investigation |
-| --- | --- |
+| `stage`                 | Meaning / next investigation                                                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `client_initialization` | Missing API key, rejected TLS configuration, CA setup, or client construction. An allowlisted `configuration_error` identifies known configuration failures. |
-| `request_serialization` | Building the outbound policy payload failed locally. |
-| `provider_request` | Provider call, network, timeout, or SDK response decoding failed. `provider_status` and `provider_request_id` are included when available on HTTP errors. |
-| `text_extraction` | Inspecting/extracting message text failed; `stop_reason=max_tokens` indicates truncated output. |
-| `usage_extraction` | Provider usage metadata could not be read. |
-| `policy_json_parsing` | Text was extracted, but the decision could not be decoded or validated. |
+| `request_serialization` | Building the outbound policy payload failed locally.                                                                                                         |
+| `provider_request`      | Provider call, network, timeout, or SDK response decoding failed. `provider_status` and `provider_request_id` are included when available on HTTP errors.    |
+| `text_extraction`       | Inspecting/extracting message text failed; `stop_reason=max_tokens` indicates truncated output.                                                              |
+| `usage_extraction`      | Provider usage metadata could not be read.                                                                                                                   |
+| `policy_json_parsing`   | Text was extracted, but the decision could not be decoded or validated.                                                                                      |
 
 Each failure includes the app-generated `request_id`, configured `model`, elapsed time,
 policy timeout/token budget, and exception class. The app ID is **not** Railway's edge
@@ -176,7 +176,13 @@ allowlisted error types/counts. Unknown metadata is replaced rather than echoed.
 
 For example, `JSONDecodeError` at `provider_request` points to SDK/provider response
 decoding; the same exception at `policy_json_parsing` points to classifier text.
-`response_shape=markdown_fence` suggests a formatting mismatch, not a network block.
+The December 2 deployment diagnostic identified `policy_json_parsing` with
+`response_shape=markdown_fence` and `stop_reason=end_turn`: a completed provider
+message was rejected during local parsing. The parser now tolerates one complete
+`json` or unlabelled Markdown code fence around the JSON object. Surrounding prose,
+multiple blocks, malformed JSON, and invalid decisions still fail closed. JSON error
+positions for normalized fenced output refer to the inner text, while response length
+and shape describe the original output. No arbitrary prose-to-JSON extraction is used.
 Use the provider request ID for provider support when available. Do not enable raw
 HTTP/SDK debug logging, dump exception bodies, disable TLS, or bypass the policy gate.
 The public response remains HTTP 503 with `policy_unavailable`, and failures still
