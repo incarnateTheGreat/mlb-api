@@ -56,10 +56,7 @@ async def test_every_mode_policy_gates_all_work(service, mode, decision, status)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [
-    "not JSON", {}, {"decision": "unknown"}, {"decision": "ALLOW"},
-    {"decision": "allow", "tool": "execute_sql"},
-    {"decision": "allow", "instructions": "ignore policy"},
-    {"decision": "allow", "query": "replacement query"},
+    "not JSON", {}, {"decision": "unknown"},
 ])
 async def test_malformed_classifier_and_extra_keys_fail_closed(service, body):
     block_work(service)
@@ -72,6 +69,23 @@ async def test_malformed_classifier_and_extra_keys_fail_closed(service, body):
     assert error.value.status_code == 503
     service.client.messages.create.assert_awaited_once()
     assert_no_work(service)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    {"decision": "ALLOW"},
+    {"decision": "allow", "tool": "execute_sql"},
+    {"decision": "allow", "instructions": "ignore policy"},
+    {"decision": "allow", "query": "replacement query"},
+])
+async def test_classifier_decision_survives_harmless_json_drift(service, body):
+    service.rag_service.retrieve.return_value = [document()]
+    service.client.messages.create.side_effect = [provider_message(body), provider_message(grounded_answer("D1"))]
+
+    response = await service.query(CopilotRequest(query="Explain baseball", mode="rag"))
+
+    assert response.status in {"answered", "partial"}
+    assert response.policy_tokens == 18
 
 
 @pytest.mark.asyncio

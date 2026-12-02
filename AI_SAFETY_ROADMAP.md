@@ -113,21 +113,21 @@ the policy or synthesis model. No claim is made that changing it affects output.
 
 ### Operational requirements
 
-| Setting | Default | Scope |
-|---|---:|---|
-| `COPILOT_MAX_REQUEST_BYTES` | 16384 | Analysis POST request body |
-| `COPILOT_REQUEST_BODY_TIMEOUT_MS` | 5000 | Total body read |
-| `COPILOT_MAX_TOTAL_LATENCY_MS` | 30000 | Policy + tool + retrieval + synthesis execution |
-| `COPILOT_POLICY_TIMEOUT_MS` | 3000 | Classifier call |
-| `COPILOT_POLICY_MAX_TOKENS` | 128 | Classifier output |
-| `COPILOT_MODEL_TIMEOUT_MS` | 12000 | Synthesis incl. retries/fallback |
-| `COPILOT_MAX_CONCURRENT_REQUESTS` | 4 | Per process, no waiting queue |
-| `COPILOT_RATE_LIMIT_REQUESTS_PER_MINUTE` | 30 | Per identity token bucket |
-| `COPILOT_RATE_LIMIT_REQUESTS_PER_HOUR` | 300 | Per identity token bucket |
-| `COPILOT_GLOBAL_REQUESTS_PER_MINUTE` | 120 | Aggregate per-process token bucket |
-| `COPILOT_GLOBAL_REQUESTS_PER_HOUR` | 1200 | Aggregate per-process token bucket |
-| `RAG_MAX_CONTEXT_CHARS` | 12000 | Full retrieved passage budget |
-| `COPILOT_TRACE_ENABLED` | false | Local only |
+| Setting                                  | Default | Scope                                           |
+| ---------------------------------------- | ------: | ----------------------------------------------- |
+| `COPILOT_MAX_REQUEST_BYTES`              |   16384 | Analysis POST request body                      |
+| `COPILOT_REQUEST_BODY_TIMEOUT_MS`        |    5000 | Total body read                                 |
+| `COPILOT_MAX_TOTAL_LATENCY_MS`           |   30000 | Policy + tool + retrieval + synthesis execution |
+| `COPILOT_POLICY_TIMEOUT_MS`              |    3000 | Classifier call                                 |
+| `COPILOT_POLICY_MAX_TOKENS`              |     128 | Classifier output                               |
+| `COPILOT_MODEL_TIMEOUT_MS`               |   12000 | Synthesis incl. retries/fallback                |
+| `COPILOT_MAX_CONCURRENT_REQUESTS`        |       4 | Per process, no waiting queue                   |
+| `COPILOT_RATE_LIMIT_REQUESTS_PER_MINUTE` |      30 | Per identity token bucket                       |
+| `COPILOT_RATE_LIMIT_REQUESTS_PER_HOUR`   |     300 | Per identity token bucket                       |
+| `COPILOT_GLOBAL_REQUESTS_PER_MINUTE`     |     120 | Aggregate per-process token bucket              |
+| `COPILOT_GLOBAL_REQUESTS_PER_HOUR`       |    1200 | Aggregate per-process token bucket              |
+| `RAG_MAX_CONTEXT_CHARS`                  |   12000 | Full retrieved passage budget                   |
+| `COPILOT_TRACE_ENABLED`                  |   false | Local only                                      |
 
 **These are process-local quotas, not deployment-wide limits.** Multiple workers or
 replicas multiply them. Use a single worker initially and add a trusted shared

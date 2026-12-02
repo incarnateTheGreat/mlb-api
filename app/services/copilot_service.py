@@ -22,7 +22,7 @@ from app.models.analysis import (
     Citation, CopilotRequest, CopilotResponse, ModelInfo, TimingInfo, ToolCall,
 )
 from app.services.copilot_policy import (
-    POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, PolicyDecision,
+    POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, PolicyDecision, parse_policy_decision,
 )
 from app.services.rag_service import get_rag_service
 from app.services.rate_limiter import get_rate_limiter
@@ -170,7 +170,7 @@ class CopilotService:
                     })}],
                 )
                 tokens = message.usage.input_tokens + message.usage.output_tokens
-                return PolicyDecision.model_validate_json(self._message_text(message)), tokens
+                return parse_policy_decision(self._message_text(message)), tokens
         except Exception as exc:
             # Exception messages can contain credentials/request bodies; log only the class.
             logger.warning("Copilot policy unavailable (%s)", type(exc).__name__)
