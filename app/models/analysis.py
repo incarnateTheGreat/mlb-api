@@ -7,6 +7,8 @@ from typing import Literal, Optional, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.constants import DEFAULT_ANTHROPIC_MODEL
+from app.models.game_evidence import GameScoringSnapshot
+from app.models.player_comparison import PlayerComparison
 
 
 class MatchupAnalysis(BaseModel):
@@ -157,6 +159,7 @@ class CopilotContext(BaseModel):
     team_id: Optional[int] = Field(default=None, strict=True, gt=0)
     player_id: Optional[int] = Field(default=None, strict=True, gt=0)
     season: Optional[int] = Field(default=None, strict=True, ge=1900, le=2100)
+    comparison_season: Optional[int] = Field(default=None, strict=True, ge=1900, le=2100)
     split_type: Optional[Literal["season", "hitting", "pitching", "pitcher"]] = None
     start_date: Optional[str] = Field(default=None, strict=True)
     end_date: Optional[str] = Field(default=None, strict=True)
@@ -172,6 +175,17 @@ class CopilotContext(BaseModel):
             if parsed.isoformat() != value:
                 raise ValueError("Dates must be valid YYYY-MM-DD strings")
         return value
+
+    @model_validator(mode="after")
+    def validate_comparison_selectors(self) -> Self:
+        if self.comparison_season is not None:
+            if self.player_id is None or self.season is None:
+                raise ValueError("A comparison requires player_id and baseline season")
+            if not self.season < self.comparison_season <= date.today().year:
+                raise ValueError("Comparison seasons must be ordered, distinct, and not in the future")
+            if self.split_type not in {None, "season", "hitting"} or self.start_date or self.end_date:
+                raise ValueError("Comparisons support regular-season hitting only")
+        return self
 
     @model_validator(mode="after")
     def validate_selectors_and_range(self) -> Self:
@@ -226,6 +240,12 @@ class CopilotRequest(BaseModel):
         description="Sampling temperature"
     )
 
+    @model_validator(mode="after")
+    def validate_comparison_mode(self) -> Self:
+        if self.context and self.context.comparison_season is not None and self.mode not in {"auto", "hybrid", "tool"}:
+            raise ValueError("Player comparisons require auto, hybrid, or tool mode")
+        return self
+
 
 class CopilotResponse(BaseModel):
     """
@@ -238,6 +258,12 @@ class CopilotResponse(BaseModel):
         "clarification_required", "unavailable",
     ] = "answered"
     reason: Optional[str] = None
+    game_evidence: Optional[GameScoringSnapshot] = Field(
+        default=None, description="Bounded game snapshot for contextual auto-mode scoring questions",
+    )
+    player_comparison: Optional[PlayerComparison] = Field(
+        default=None, description="Typed regular-season hitting snapshots and deterministic differences",
+    )
     policy_tokens: int = Field(
         default=0, ge=0, description="Policy classifier tokens, separate from generation tokens"
     )

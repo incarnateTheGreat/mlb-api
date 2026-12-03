@@ -276,6 +276,31 @@ not established by the automated checks.
       misleading-premise, and season-dependent questions.
 - [ ] Verify factual support and abstention rather than only citation presence.
 
+## Contextual inputs — game scoring and player comparisons
+
+**Started (December 3):** the auto-mode game-page backend now routes free-text
+questions to a bounded, deterministic score/scoring-progression tool after policy
+classification. It includes typed snapshot evidence, score-delta checks, short
+caching, timestamps, and explicit unsupported/partial outcomes. See
+[GAME_QUESTIONS.md](GAME_QUESTIONS.md) for the contract, limits, and staging gate.
+
+- [x] Add the first game-scoring backend and offline regression coverage.
+- [ ] Integrate the game-page question input and suggested questions in the frontend.
+- [ ] Evaluate live classifier routing and feed compatibility in an approved environment.
+- [x] Add one-hitter/two-season backend comparisons with typed stats and calculated differences.
+- [ ] Wire the player comparison input and validate real provider/API behavior in staging.
+- [ ] Add selected-play rule explanations only with sufficient play and corpus evidence.
+
+The comparison backend now supports extractive Hybrid OPS explanations: deterministic
+statistics and arithmetic plus the retrieved local OPS passage, with separate citations
+and no free-form numerical generation. See [PLAYER_COMPARISONS.md](PLAYER_COMPARISONS.md)
+for scope, caching, the contract, and live-validation gates. The targeted offline suite
+now passes 348 tests, including 85 comparison cases.
+
+This does not close the corpus review gates above. The game-scoring slice requires
+no synthesis or RAG calls; comparison OPS explanations add RAG only where relevant.
+Vector-database implementation remains deferred.
+
 ## Then — targeted corpus expansion
 
 - [ ] **Rules:** balks, interference/obstruction, foul balls/tips, dropped third strikes,

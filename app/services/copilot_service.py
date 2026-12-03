@@ -21,6 +21,7 @@ from app.config import get_settings
 from app.models.analysis import (
     Citation, CopilotRequest, CopilotResponse, ModelInfo, TimingInfo, ToolCall,
 )
+from app.models.game_evidence import GameScoringSnapshot
 from app.services.copilot_diagnostics import (
     evidence_metadata, exception_metadata, message_metadata, safe_label, text_metadata,
 )
@@ -28,6 +29,8 @@ from app.services.copilot_policy import (
     POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, PolicyDecision, parse_policy_decision,
     normalize_json_envelope,
 )
+from app.services.game_scoring import render_game_snapshot
+from app.services.player_comparison_answers import answer_player_comparison
 from app.services.rag_service import get_rag_service
 from app.services.rate_limiter import get_rate_limiter
 from app.services.tools import ToolType, get_tool_registry
@@ -228,6 +231,14 @@ class CopilotService:
             )
             return self._finish(response, start)
 
+        if request.context and request.context.comparison_season is not None:
+            return await answer_player_comparison(self, request, response, decision, start)
+
+        # The game-page auto route is bounded and deterministic after policy/intent
+        # classification. Explicit legacy tool/rag/hybrid modes remain unchanged.
+        if self._uses_game_scoring(request):
+            return await self._answer_game_question(request, response, decision, start)
+
         evidence: list[Evidence] = []
         tool_answer = ""
         if mode in {"tool", "hybrid"}:
@@ -243,6 +254,74 @@ class CopilotService:
 
         self._collect_documents(request, response, evidence)
         return await self._resolve_evidence(request, response, evidence, tool_answer, start)
+
+    @staticmethod
+    def _uses_game_scoring(request: CopilotRequest) -> bool:
+        return bool(request.mode == "auto" and request.context and (
+            request.context.game_pk is not None or request.context.game_id is not None
+        ))
+
+    async def _answer_game_question(self, request, response, decision, start):
+        response.query_mode = "tool"
+        intent = decision.game_intent
+        if intent is None or intent == "clarify":
+            response.status, response.reason = "clarification_required", "ambiguous_game_question"
+            response.answer = "Ask for this game's score, scoring progression, or tying and go-ahead plays."
+            return self._finish(response, start)
+        if intent == "unsupported":
+            response.status, response.reason = "insufficient_evidence", "unsupported_game_question"
+            response.answer = (
+                "This game view supports the score and net scoring changes by completed plate appearance. "
+                "It does not yet explain individual plays, rules, player performances, causes, or predictions."
+            )
+            return self._finish(response, start)
+        game_id = request.context.game_pk or request.context.game_id
+        name = ToolType.GET_GAME_SCORING.value
+        snapshot = await self._fetch_game_scoring(game_id, response)
+        if snapshot is None:
+            self._abstain(response)
+            response.reason = "tool_evidence_missing"
+            return self._finish(response, start)
+        response.game_evidence = snapshot
+        text, complete = render_game_snapshot(snapshot, intent)
+        response.answer = text + " [1]"
+        response.citations = [Citation(
+            source_id=f"tool:{name}:{game_id}", source_type="tool",
+            title="MLB StatsAPI game scoring snapshot",
+            url=f"https://statsapi.mlb.com/api/v1.1/game/{game_id}/feed/live",
+            snippet=text[:200], section="Completed plate-appearance score transitions",
+        )]
+        response.status = "answered" if complete else "partial"
+        response.confidence = "medium" if complete else "low"
+        if not complete:
+            response.reason = snapshot.timeline_issue or "score_unavailable"
+            response.warnings.append("The requested game view has incomplete scoring evidence")
+            if snapshot.away_score is None or snapshot.home_score is None:
+                response.status = "insufficient_evidence"
+        return self._finish(response, start)
+
+    async def _fetch_game_scoring(self, game_id, response) -> GameScoringSnapshot | None:
+        name = ToolType.GET_GAME_SCORING.value
+        tool_start = time.monotonic()
+        result = {}
+        snapshot = None
+        try:
+            raw_result = await self.tool_registry.execute_tool_cached(name, game_pk=game_id)
+            result = raw_result if isinstance(raw_result, dict) else {}
+            if result.get("success"):
+                snapshot = GameScoringSnapshot.model_validate(result.get("data"))
+                if snapshot.game_id != game_id:
+                    snapshot = None
+        except Exception as exc:
+            logger.warning("Game scoring lookup failed (%s)", type(exc).__name__)
+        response.timing.tools_ms = self._elapsed(tool_start)
+        response.tools_used.append(ToolCall(
+            tool_name=name, input_summary=json.dumps({"game_pk": game_id}),
+            success=snapshot is not None, latency_ms=response.timing.tools_ms,
+            cached=bool(result.get("cached")),
+            error_message=None if snapshot is not None else "Game scoring evidence unavailable",
+        ))
+        return snapshot
 
     def _collect_documents(self, request, response, evidence):
         retrieval_start = time.monotonic()

@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any, Optional
 
@@ -13,14 +13,19 @@ from pydantic import ValidationError
 
 from app.config import get_settings
 from app.models.analysis import CopilotContext
+from app.models.player_comparison import HittingSeason
+from app.services.game_scoring import build_game_snapshot
+from app.services.player_comparison import compare_seasons, normalize_hitting_season
 from app.services.mlb_client import get_mlb_client
 
 
 class ToolType(str, Enum):
     """Enumeration of available tool types."""
     GET_GAME_SUMMARY = "get_game_summary"
+    GET_GAME_SCORING = "get_game_scoring"
     GET_TEAM_SCHEDULE = "get_team_schedule"
     GET_PLAYER_STAT_SPLIT = "get_player_stat_split"
+    COMPARE_HITTING_SEASONS = "compare_hitting_seasons"
 
 
 class ToolError(Exception):
@@ -125,6 +130,26 @@ class GetGameSummaryTool(Tool):
                 "error": f"Unexpected error: {str(e)}",
                 "latency_ms": int((time.time() - start_time) * 1000),
             }
+
+
+class GetGameScoringTool(Tool):
+    """One coherent raw feed; the registry owns its short-lived cache."""
+
+    def __init__(self) -> None:
+        super().__init__(ToolType.GET_GAME_SCORING.value, "Fetch bounded game scoring evidence")
+
+    async def execute(self, game_pk: int, **kwargs) -> dict[str, Any]:
+        if type(game_pk) is not int or game_pk <= 0:
+            return {"success": False, "error": "Invalid game ID"}
+        try:
+            feed = await asyncio.wait_for(
+                self.mlb_client.get_game_feed_raw(game_pk), timeout=self.timeout_seconds,
+            )
+            snapshot = build_game_snapshot(feed, game_pk, datetime.now(timezone.utc))
+            return {"success": True, "data": snapshot.model_dump(mode="json")}
+        except Exception:
+            # Never expose raw feed data or transport exception details.
+            return {"success": False, "error": "Game scoring evidence unavailable"}
 
 
 class GetTeamScheduleTool(Tool):
@@ -300,6 +325,35 @@ class GetPlayerStatSplitTool(Tool):
             }
 
 
+class CompareHittingSeasonsTool(Tool):
+    """Exactly two bounded regular-season requests; retain one-sided evidence."""
+
+    def __init__(self) -> None:
+        super().__init__(ToolType.COMPARE_HITTING_SEASONS.value, "Compare one hitter across two regular seasons")
+
+    async def _season(self, player_id: int, season: int) -> HittingSeason:
+        try:
+            payload = await asyncio.wait_for(
+                self.mlb_client.get_hitting_season_evidence(player_id, season),
+                timeout=self.timeout_seconds,
+            )
+            return normalize_hitting_season(payload, player_id, season, datetime.now(timezone.utc))
+        except Exception:
+            return HittingSeason(player_id=player_id, season=season,
+                                 fetched_at=datetime.now(timezone.utc), status="unavailable")
+
+    async def execute(self, player_id: int, season: int, comparison_season: int, **kwargs) -> dict[str, Any]:
+        try:
+            CopilotContext(player_id=player_id, season=season, comparison_season=comparison_season)
+        except ValidationError:
+            return {"success": False, "error": "Invalid comparison selectors"}
+        baseline, comparison = await asyncio.gather(
+            self._season(player_id, season), self._season(player_id, comparison_season),
+        )
+        evidence = compare_seasons(baseline, comparison)
+        return {"success": True, "data": evidence.model_dump(mode="json")}
+
+
 class ToolRegistry:
     """
     Registry and dispatcher for all available tools.
@@ -313,6 +367,7 @@ class ToolRegistry:
         settings = get_settings()
         self.tools: dict[str, Tool] = {}
         self.cache: TTLCache = TTLCache(maxsize=500, ttl=180)
+        self.game_scoring_cache: TTLCache = TTLCache(maxsize=100, ttl=10)
         self.tool_retries = settings.copilot_tool_retries
         self.tool_retry_backoff_ms = settings.copilot_tool_retry_backoff_ms
         self._register_default_tools()
@@ -324,8 +379,10 @@ class ToolRegistry:
         player_stats_tool = GetPlayerStatSplitTool()
         
         self.register(game_summary_tool)
+        self.register(GetGameScoringTool())
         self.register(team_schedule_tool)
         self.register(player_stats_tool)
+        self.register(CompareHittingSeasonsTool())
     
     def register(self, tool: Tool) -> None:
         """
@@ -502,8 +559,9 @@ class ToolRegistry:
         if not self._valid_inputs(tool_name, kwargs):
             return {"success": False, "error": "Invalid tool or arguments"}
         cache_key = self._make_cache_key(tool_name, kwargs)
-        if cache_key in self.cache:
-            cached_result = dict(self.cache[cache_key])
+        cache = self.game_scoring_cache if tool_name == ToolType.GET_GAME_SCORING.value else self.cache
+        if cache_key in cache:
+            cached_result = dict(cache[cache_key])
             cached_result["cached"] = True
             cached_result["latency_ms"] = 0  # Cached hits are instant
             return cached_result
@@ -513,8 +571,10 @@ class ToolRegistry:
         result["cached"] = False
         
         # Cache successful results only
-        if result.get("success"):
-            self.cache[cache_key] = dict(result)
+        if result.get("success") and (
+            tool_name != ToolType.COMPARE_HITTING_SEASONS.value or result.get("data", {}).get("complete") is True
+        ):
+            cache[cache_key] = dict(result)
         
         return result
 
@@ -522,8 +582,10 @@ class ToolRegistry:
     def _valid_inputs(tool_name: str, kwargs: dict[str, Any]) -> bool:
         required = {
             ToolType.GET_GAME_SUMMARY.value: {"game_pk"},
+            ToolType.GET_GAME_SCORING.value: {"game_pk"},
             ToolType.GET_TEAM_SCHEDULE.value: {"team_id", "start_date", "end_date"},
             ToolType.GET_PLAYER_STAT_SPLIT.value: {"player_id", "season"},
+            ToolType.COMPARE_HITTING_SEASONS.value: {"player_id", "season", "comparison_season"},
         }.get(tool_name)
         if required is None or not required.issubset(kwargs):
             return False
