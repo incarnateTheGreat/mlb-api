@@ -63,12 +63,54 @@ listing. `inning_evidence` remains unchanged for inspection or detailed UI rende
 Completed and in-progress halves can be summarized; partial, unavailable, not-started,
 and unplayed halves keep the deterministic response without a generation call.
 
-Only bounded typed outcomes, scores, names, outs, inning, half, and state are supplied.
+Only bounded typed outcomes, scores, names, outs, inning, half, state, calculated totals,
+and reconciled scoring attribution are supplied.
 Raw feed descriptions, internal indexes, IDs, and timestamps are excluded. The original
 question is replaced with a fixed recap request after policy and selector validation.
 The prompt prohibits invented pitch details, runner movements, RBI attribution, team
 names, and causes. It also prohibits inferring a walk-off or final result from half-inning
 completion alone, or treating the first appearance's ending score as an inning baseline.
+
+#### Backend-calculated scoring facts
+
+`inning_evidence.totals` contains `away_before`, `home_before`, `away_after`,
+`home_after`, and `runs_scored`. The baseline comes from the completed appearance in
+the immediately preceding half (or 0–0 at the start of the top first), never the first
+selected appearance's ending score. Totals require a complete, uncapped, reconciled
+completed half. A present inning linescore must agree; disagreement blocks synthesis.
+In-progress, missing-baseline, or incomplete totals remain null, not zero.
+
+Each appearance adds `runs_scored` (computed score delta), `credited_rbi`,
+`scoring_attribution` (`verified` or `unavailable`), and `scoring_runners`.
+Verification requires the official `result.rbi` to agree with explicit boolean RBI
+credits in runner records, and distinct scoring runners to reconcile with the score
+delta. Scoring movements must end at `score`, not be outs, have valid names/IDs and
+allowlisted event codes. Credited events must match the batter's recorded outcome.
+At most 100 movement records are inspected per appearance and 20 scorers retained.
+This is consistency verification within the MLB feed, not an independent adjudication.
+
+Missing or contradictory attribution keeps `credited_rbi: null`, an empty scorer list,
+and `scoring_attribution: "unavailable"`; valid totals and outcomes remain usable.
+Zero RBI is only reported when reconciled, including runs from errors, wild pitches,
+passed balls, or balks. A run during an appearance is not automatically credited to
+the batter. Completed appearances in a live half may have verified deltas/attribution,
+but the half-inning total stays null until completion.
+
+#### Object sent to the model
+
+The provider receives the inning system prompt separately from a user-message JSON
+string with `question`, `tool_data_available`, and `evidence`. Each evidence item has
+`id: "T1"`, `type: "tool"`, and `content`. Currently `content` is itself a JSON-encoded
+string containing `inning`, `half`, `state`, `totals`, and `appearances` (without
+`at_bat_index`). This uses the shared text-evidence interface, not a new provider tool
+call. Runner IDs are used for validation but not sent. Citation URLs, fetch times,
+raw descriptions, and the original user question are excluded from synthesis input.
+
+Scoring-evidence validation: **441 targeted offline tests passed**, including 34 new
+totals/attribution cases (212 existing deprecation warnings). A read-only check against
+the public feed for game 824833 verified bottom-nine totals of 5–1 before, 5–6 after
+(away–home), five runs, and RBI counts `0,0,1,1,0,0,1,1,1`. No model provider was called;
+live generated prose with the enriched evidence still requires deployment evaluation.
 
 Synthesis reuses the existing structured claim, citation-ID, numeric-literal, and
 plain-text checks. These are **not semantic entailment verification**: wrong attribution,

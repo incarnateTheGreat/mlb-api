@@ -121,6 +121,7 @@ def test_walkoff_needs_no_third_out():
     data["liveData"]["plays"]["allPlays"][-1]["count"]["outs"] = 1
     data["liveData"]["plays"]["allPlays"][-1]["result"].update(homeScore=2, eventType="home_run")
     data["liveData"]["linescore"]["teams"]["home"]["runs"] = 2
+    data["liveData"]["linescore"]["innings"][0]["home"]["runs"] = 2
     assert build(data).state == "completed"
     assert build(data).appearances[-1].outcome == "home run"
 
@@ -371,6 +372,7 @@ async def test_reported_rally_is_summarized_from_typed_outcomes(service_and_clie
         plays.append(play)
     data["liveData"]["plays"]["allPlays"] = plays
     data["liveData"]["linescore"]["teams"] = {"away": {"runs": 5}, "home": {"runs": 6}}
+    data["liveData"]["linescore"]["innings"][0]["home"]["runs"] = 5
     narrative = (
         "After Samuel Basallo struck out, the home side rallied from a 5-1 deficit. "
         "Leody Taveras tripled and Jackson Holliday singled as the score narrowed to 5-3. "
@@ -388,6 +390,10 @@ async def test_reported_rally_is_summarized_from_typed_outcomes(service_and_clie
     assert response.inning_evidence.appearances[-1].home_score == 6
     payload = json.loads(service.client.messages.create.call_args.kwargs["messages"][0]["content"])
     supplied = json.loads(payload["evidence"][0]["content"])
+    assert supplied["totals"] == {"away_before": 5, "home_before": 1,
+                                   "away_after": 5, "home_after": 6, "runs_scored": 5}
+    assert supplied["appearances"][-1]["runs_scored"] == 1
+    assert supplied["appearances"][-1]["credited_rbi"] is None
     assert [row["batter"] for row in supplied["appearances"]] == [row[0] for row in rows]
 
 

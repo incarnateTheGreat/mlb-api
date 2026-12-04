@@ -5,6 +5,7 @@ from datetime import datetime
 
 from app.models.game_evidence import InningAppearance, InningRecap, InningSelector
 from app.services.game_scoring import MAX_PLAYS, _mapping, _score, _team_name, build_game_snapshot
+from app.services.inning_scoring import enrich_inning_scoring
 
 OUTCOME_UNAVAILABLE = "Outcome unavailable"
 
@@ -127,6 +128,8 @@ def build_inning_recap(feed: dict, selector: InningSelector, fetched_at: datetim
         and all(_usable(item) for item in appearances)
         and snapshot.timeline_issue in {None, "play_data_truncated"}
     )
+    linescore = _mapping(_mapping(feed.get("liveData")).get("linescore"))
+    enrich_inning_scoring(recap, plays, selected, linescore)
     return recap
 
 
@@ -157,10 +160,18 @@ def render_inning_recap(recap: InningRecap) -> str:
              f"Game {recap.game_id}. Feed fetched at {recap.fetched_at.isoformat()}."]
     if recap.state == "unavailable":
         lines.append("The feed does not establish a complete recap; missing plays do not mean a scoreless or unplayed inning.")
+    if recap.totals is not None:
+        total = recap.totals
+        lines.append(f"Half-inning runs: {total.runs_scored}. Score (away-home): "
+                     f"{total.away_before}-{total.home_before} to {total.away_after}-{total.home_after}.")
     for play in recap.appearances:
         score = f"{play.away_score}-{play.home_score}" if play.away_score is not None and play.home_score is not None else "unavailable"
         lines.append(f"At-bat index {play.at_bat_index}: {play.batter} — {play.outcome}. "
                      f"Score after appearance (away-home): {score}; outs: {play.outs if play.outs is not None else 'unavailable'}.")
+        if play.scoring_attribution == "verified" and play.runs_scored:
+            lines.append(f"Verified RBI credited to batter: {play.credited_rbi}.")
+            lines.extend(f"{runner.runner} scored on {runner.event}; RBI credit: {runner.rbi_credit}."
+                         for runner in play.scoring_runners)
     if recap.truncated:
         lines.append("Partial recap: only the first 30 appearances are shown.")
     lines.append("Recorded plate-appearance outcomes only; not a pitch-by-pitch account or an explanation of umpire decisions.")

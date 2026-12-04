@@ -15,6 +15,26 @@ class InningSelector(BaseModel):
     half: Literal["top", "bottom"]
 
 
+class InningTotals(BaseModel):
+    """Completed half only; baseline precedes its first appearance."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    away_before: int = Field(ge=0)
+    home_before: int = Field(ge=0)
+    away_after: int = Field(ge=0)
+    home_after: int = Field(ge=0)
+    runs_scored: int = Field(ge=0)
+
+
+class ScoringRunner(BaseModel):
+    """A reconciled scoring movement, not arbitrary upstream prose."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    runner: str = Field(min_length=1, max_length=80)
+    event: str = Field(min_length=1, max_length=60)
+    rbi_credit: bool
+
+
 class InningAppearance(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -25,6 +45,10 @@ class InningAppearance(BaseModel):
     away_score: int | None = Field(default=None, ge=0)
     home_score: int | None = Field(default=None, ge=0)
     outs: int | None = Field(default=None, ge=0, le=3)
+    runs_scored: int | None = Field(default=None, ge=0)
+    credited_rbi: int | None = Field(default=None, ge=0, le=4)
+    scoring_attribution: Literal["verified", "unavailable"] = "unavailable"
+    scoring_runners: list[ScoringRunner] = Field(default_factory=list, max_length=20)
 
 
 class InningRecap(BaseModel):
@@ -38,6 +62,7 @@ class InningRecap(BaseModel):
     appearances: list[InningAppearance] = Field(default_factory=list, max_length=30)
     truncated: bool = False
     data_complete: bool = False
+    totals: InningTotals | None = None
 
 
 class ScoringTransition(BaseModel):

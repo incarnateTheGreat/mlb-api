@@ -449,7 +449,7 @@ class CopilotService:
         if not recap.data_complete or recap.truncated or not recap.appearances or recap.state not in {"completed", "in_progress"}:
             return
         # Exclude irrelevant numeric IDs/timestamps from the literal-validation pool.
-        content = recap.model_dump(include={"inning", "half", "state", "appearances"})
+        content = recap.model_dump(include={"inning", "half", "state", "totals", "appearances"})
         for appearance in content["appearances"]:
             appearance.pop("at_bat_index")
         evidence = [Evidence("T1", json.dumps(content), response.citations[0])]
