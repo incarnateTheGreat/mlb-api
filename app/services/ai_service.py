@@ -8,11 +8,14 @@ consistent, parseable JSON output that matches our Pydantic models.
 
 import json
 import time
+from pathlib import Path
 from typing import Optional
 
 import anthropic
+import httpx
 
 from app.config import get_settings
+from app.constants import DEFAULT_ANTHROPIC_MODEL
 from app.models.game import GameBoxscore, GameSummary, TopPerformer
 from app.models.analysis import MatchupAnalysis, AIGenerationMetadata
 
@@ -26,16 +29,53 @@ class AIService:
     """
     
     def __init__(self) -> None:
-        self._api_key = get_settings().anthropic_api_key
+        settings = get_settings()
+        verify_config: bool | str = settings.anthropic_ssl_verify
+        if settings.anthropic_ca_bundle_path:
+            verify_config = str(Path(settings.anthropic_ca_bundle_path).expanduser())
+
+        # Build the Anthropic client lazily so route validation can fail fast
+        # without requiring SDK/runtime compatibility at import time.
+        self._verify_config = verify_config
+        self.model = settings.copilot_model or DEFAULT_ANTHROPIC_MODEL
+        self._api_key = settings.anthropic_api_key
         self.client: Optional[anthropic.Anthropic] = None
-        self.model = "claude-sonnet-4-20250514"
+
+    def _build_anthropic_client(self) -> anthropic.Anthropic:
+        """Construct an Anthropic client compatible with httpx/httpx2 SDK variants."""
+
+        def _httpx_client() -> object:
+            return httpx.Client(timeout=30.0, verify=self._verify_config)
+
+        def _httpx2_client() -> object:
+            import httpx2  # type: ignore[import-not-found]
+
+            return httpx2.Client(timeout=30.0, verify=self._verify_config)
+
+        # Newer Anthropic SDKs require httpx2; older SDKs require httpx.
+        for factory in (_httpx2_client, _httpx_client):
+            try:
+                candidate = factory()
+            except Exception:
+                continue
+
+            try:
+                return anthropic.Anthropic(
+                    api_key=self._api_key,
+                    http_client=candidate,
+                )
+            except TypeError:
+                continue
+
+        # Fallback to SDK defaults if explicit client injection is unsupported.
+        return anthropic.Anthropic(api_key=self._api_key)
 
     def _get_client(self) -> anthropic.Anthropic:
         """Build Anthropic client on first use so non-AI routes can initialize."""
         if self.client is None:
             if not self._api_key:
                 raise ValueError("ANTHROPIC_API_KEY is required to use AIService")
-            self.client = anthropic.Anthropic(api_key=self._api_key)
+            self.client = self._build_anthropic_client()
         return self.client
     
     async def generate_game_summary(
