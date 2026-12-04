@@ -30,6 +30,7 @@ from app.services.copilot_policy import (
     normalize_json_envelope,
 )
 from app.services.game_scoring import render_game_snapshot
+from app.services.inning_answers import answer_inning_question
 from app.services.player_comparison_answers import answer_player_comparison
 from app.services.rag_service import get_rag_service
 from app.services.rate_limiter import get_rate_limiter
@@ -227,7 +228,7 @@ class CopilotService:
             response.reason = "baseball_only_policy" if decision.decision == "refuse" else "ambiguous_question"
             response.answer = (
                 "I can help with public baseball rules, history, statistics, and analysis only."
-                if decision.decision == "refuse" else "Please clarify the public baseball question you want answered."
+                if decision.decision == "refuse" else self._clarification_message(request)
             )
             return self._finish(response, start)
 
@@ -256,6 +257,12 @@ class CopilotService:
         return await self._resolve_evidence(request, response, evidence, tool_answer, start)
 
     @staticmethod
+    def _clarification_message(request: CopilotRequest) -> str:
+        if request.context and (request.context.game_pk or request.context.game_id):
+            return "For the selected game, ask for the score, scoring progression, or one half-inning such as 'bottom of the 9th'."
+        return "Please clarify the public baseball question you want answered."
+
+    @staticmethod
     def _uses_game_scoring(request: CopilotRequest) -> bool:
         return bool(request.mode == "auto" and request.context and (
             request.context.game_pk is not None or request.context.game_id is not None
@@ -266,15 +273,17 @@ class CopilotService:
         intent = decision.game_intent
         if intent is None or intent == "clarify":
             response.status, response.reason = "clarification_required", "ambiguous_game_question"
-            response.answer = "Ask for this game's score, scoring progression, or tying and go-ahead plays."
+            response.answer = self._clarification_message(request)
             return self._finish(response, start)
         if intent == "unsupported":
             response.status, response.reason = "insufficient_evidence", "unsupported_game_question"
             response.answer = (
-                "This game view supports the score and net scoring changes by completed plate appearance. "
-                "It does not yet explain individual plays, rules, player performances, causes, or predictions."
+                "This game view supports the score, scoring changes, and recorded outcomes in one half-inning. "
+                "It does not explain rules, umpire decisions, player performance causes, or predictions."
             )
             return self._finish(response, start)
+        if intent == "inning_summary":
+            return await answer_inning_question(self, request, response, start)
         game_id = request.context.game_pk or request.context.game_id
         name = ToolType.GET_GAME_SCORING.value
         snapshot = await self._fetch_game_scoring(game_id, response)

@@ -13,8 +13,10 @@ from pydantic import ValidationError
 
 from app.config import get_settings
 from app.models.analysis import CopilotContext
+from app.models.game_evidence import InningSelector
 from app.models.player_comparison import HittingSeason
 from app.services.game_scoring import build_game_snapshot
+from app.services.inning_recap import build_inning_recap
 from app.services.player_comparison import compare_seasons, normalize_hitting_season
 from app.services.mlb_client import get_mlb_client
 
@@ -23,6 +25,7 @@ class ToolType(str, Enum):
     """Enumeration of available tool types."""
     GET_GAME_SUMMARY = "get_game_summary"
     GET_GAME_SCORING = "get_game_scoring"
+    GET_INNING_RECAP = "get_inning_recap"
     GET_TEAM_SCHEDULE = "get_team_schedule"
     GET_PLAYER_STAT_SPLIT = "get_player_stat_split"
     COMPARE_HITTING_SEASONS = "compare_hitting_seasons"
@@ -150,6 +153,22 @@ class GetGameScoringTool(Tool):
         except Exception:
             # Never expose raw feed data or transport exception details.
             return {"success": False, "error": "Game scoring evidence unavailable"}
+
+
+class GetInningRecapTool(Tool):
+    """One fixed feed and one validated half-inning; no upstream prose synthesis."""
+
+    def __init__(self) -> None:
+        super().__init__(ToolType.GET_INNING_RECAP.value, "Fetch a bounded half-inning recap")
+
+    async def execute(self, game_pk: int, inning: int, half: str, **kwargs) -> dict[str, Any]:
+        try:
+            selector = InningSelector(game_pk=game_pk, inning=inning, half=half)
+            feed = await asyncio.wait_for(self.mlb_client.get_game_feed_raw(game_pk), timeout=self.timeout_seconds)
+            recap = build_inning_recap(feed, selector, datetime.now(timezone.utc))
+            return {"success": True, "data": recap.model_dump(mode="json")}
+        except Exception:
+            return {"success": False, "error": "Inning evidence unavailable"}
 
 
 class GetTeamScheduleTool(Tool):
@@ -380,6 +399,7 @@ class ToolRegistry:
         
         self.register(game_summary_tool)
         self.register(GetGameScoringTool())
+        self.register(GetInningRecapTool())
         self.register(team_schedule_tool)
         self.register(player_stats_tool)
         self.register(CompareHittingSeasonsTool())
@@ -559,7 +579,9 @@ class ToolRegistry:
         if not self._valid_inputs(tool_name, kwargs):
             return {"success": False, "error": "Invalid tool or arguments"}
         cache_key = self._make_cache_key(tool_name, kwargs)
-        cache = self.game_scoring_cache if tool_name == ToolType.GET_GAME_SCORING.value else self.cache
+        cache = self.game_scoring_cache if tool_name in {
+            ToolType.GET_GAME_SCORING.value, ToolType.GET_INNING_RECAP.value,
+        } else self.cache
         if cache_key in cache:
             cached_result = dict(cache[cache_key])
             cached_result["cached"] = True
@@ -583,6 +605,7 @@ class ToolRegistry:
         required = {
             ToolType.GET_GAME_SUMMARY.value: {"game_pk"},
             ToolType.GET_GAME_SCORING.value: {"game_pk"},
+            ToolType.GET_INNING_RECAP.value: {"game_pk", "inning", "half"},
             ToolType.GET_TEAM_SCHEDULE.value: {"team_id", "start_date", "end_date"},
             ToolType.GET_PLAYER_STAT_SPLIT.value: {"player_id", "season"},
             ToolType.COMPARE_HITTING_SEASONS.value: {"player_id", "season", "comparison_season"},
@@ -593,7 +616,8 @@ class ToolRegistry:
         if not set(kwargs).issubset(permitted) or any(kwargs[key] is None for key in required):
             return False
         try:
-            CopilotContext.model_validate(kwargs)
+            validator = InningSelector if tool_name == ToolType.GET_INNING_RECAP.value else CopilotContext
+            validator.model_validate(kwargs)
         except ValidationError:
             return False
         return True

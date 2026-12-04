@@ -7,7 +7,7 @@ from typing import Literal, Optional, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.constants import DEFAULT_ANTHROPIC_MODEL
-from app.models.game_evidence import GameScoringSnapshot
+from app.models.game_evidence import GameScoringSnapshot, InningRecap
 from app.models.player_comparison import PlayerComparison
 
 
@@ -261,6 +261,7 @@ class CopilotResponse(BaseModel):
     game_evidence: Optional[GameScoringSnapshot] = Field(
         default=None, description="Bounded game snapshot for contextual auto-mode scoring questions",
     )
+    inning_evidence: Optional[InningRecap] = None
     player_comparison: Optional[PlayerComparison] = Field(
         default=None, description="Typed regular-season hitting snapshots and deterministic differences",
     )

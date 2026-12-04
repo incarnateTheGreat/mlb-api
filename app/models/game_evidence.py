@@ -4,7 +4,40 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-GameQuestionIntent = Literal["score", "scoring_summary", "lead_changes", "unsupported", "clarify"]
+GameQuestionIntent = Literal["score", "scoring_summary", "lead_changes", "inning_summary", "unsupported", "clarify"]
+
+
+class InningSelector(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    game_pk: int = Field(gt=0)
+    inning: int = Field(ge=1, le=99)
+    half: Literal["top", "bottom"]
+
+
+class InningAppearance(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    at_bat_index: int = Field(ge=0)
+    batter: str = Field(max_length=80)
+    outcome: str = Field(max_length=60)
+    complete: bool
+    away_score: int | None = Field(default=None, ge=0)
+    home_score: int | None = Field(default=None, ge=0)
+    outs: int | None = Field(default=None, ge=0, le=3)
+
+
+class InningRecap(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    game_id: int = Field(strict=True, gt=0)
+    inning: int = Field(strict=True, ge=1, le=99)
+    half: Literal["top", "bottom"]
+    fetched_at: AwareDatetime
+    state: Literal["completed", "in_progress", "not_started", "not_played", "unavailable"]
+    appearances: list[InningAppearance] = Field(default_factory=list, max_length=30)
+    truncated: bool = False
+    data_complete: bool = False
 
 
 class ScoringTransition(BaseModel):
