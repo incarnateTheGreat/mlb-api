@@ -152,8 +152,8 @@ For `auto` requests with a game selector:
 1. Missing/ambiguous intent → clarification, with no MLB lookup.
 2. Unsupported intent → explicit insufficient-evidence response, with no lookup.
 3. Supported intent → the fixed, read-only `get_game_scoring` or `get_inning_recap`
-  tool using the validated context ID; deterministic evidence calculations and citations,
-  with narrative synthesis for eligible half-inning recaps.
+   tool using the validated context ID; deterministic evidence calculations and citations,
+   with narrative synthesis for eligible half-inning recaps.
 
 Invalid intent values fail policy validation; arbitrary names cannot select tools.
 Even if the classifier incorrectly allows an injected prompt, it cannot change the
@@ -194,16 +194,16 @@ this feature. Player and non-game routes are unchanged.
 
 ## Response outcomes
 
-| Situation                                      | Status / behavior                                                          |
-| ---------------------------------------------- | -------------------------------------------------------------------------- |
+| Situation                                      | Status / behavior                                                                |
+| ---------------------------------------------- | -------------------------------------------------------------------------------- |
 | Supported view with complete evidence          | `answered`, tool citation and structured snapshot; narrative for eligible halves |
-| Half-inning synthesis unavailable or rejected  | `partial` / `synthesis_unavailable`; cited deterministic play list retained |
-| Preview game                                   | Explicit not-started status; no invented 0–0 score                         |
-| Score available, timeline incomplete or capped | `partial` for progression/lead questions; score-only can still be answered |
-| Missing scores or failed/mismatched feed       | `insufficient_evidence`; no invented facts                                 |
-| Unsupported question                           | `insufficient_evidence` / `unsupported_game_question`; no lookup           |
-| Missing intent or ambiguous reference          | `clarification_required`; no lookup                                        |
-| Policy refusal                                 | `refused`; no lookup                                                       |
+| Half-inning synthesis unavailable or rejected  | `partial` / `synthesis_unavailable`; cited deterministic play list retained      |
+| Preview game                                   | Explicit not-started status; no invented 0–0 score                               |
+| Score available, timeline incomplete or capped | `partial` for progression/lead questions; score-only can still be answered       |
+| Missing scores or failed/mismatched feed       | `insufficient_evidence`; no invented facts                                       |
+| Unsupported question                           | `insufficient_evidence` / `unsupported_game_question`; no lookup                 |
+| Missing intent or ambiguous reference          | `clarification_required`; no lookup                                              |
+| Policy refusal                                 | `refused`; no lookup                                                             |
 
 Injuries, predictions, player analysis beyond recorded half-inning outcomes, pitching
 previews, why a play occurred, and explanations of individual umpire calls remain unsupported.
