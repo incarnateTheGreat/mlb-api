@@ -256,6 +256,10 @@ mypy app/
 
 ## Environment Variables
 
+For Copilot quality checks and approved-environment model evaluation, see the
+[evaluation guide](eval/README.md). Offline validation: `venv/bin/python -m eval --validate-only`.
+Real-provider evaluation requires explicit `--live` authorization; it is not run from this laptop.
+
 | Variable                 | Required | Description                                                 |
 | ------------------------ | -------- | ----------------------------------------------------------- |
 | `DATABASE_URL`           | Yes      | Neon Postgres connection string                             |

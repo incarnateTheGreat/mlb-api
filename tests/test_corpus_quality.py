@@ -79,6 +79,42 @@ def test_section_citation_uses_relevant_reference(rag):
     assert ops.url.endswith("on-base-plus-slugging")
 
 
+@pytest.mark.parametrize("query,phrase,url_suffix", [
+    ("What does OBP on-base percentage measure?", "hits, walks, or hit-by-pitches", "on-base-percentage"),
+    ("Do walks and hit-by-pitches count for OBP?", "OBP includes walks and hit-by-pitches", "on-base-percentage"),
+    ("Does reaching on an error improve on-base percentage?", "does not count as a successful time on base", "on-base-percentage"),
+    ("Does a fielder's choice count as reaching base for OBP?", "fielder's choice", "on-base-percentage"),
+    ("Are sacrifice bunts included in OBP?", "Sacrifice bunts are excluded", "on-base-percentage"),
+    ("How is slugging percentage SLG calculated?", "total bases from hits divided by at-bats", "slugging-percentage"),
+    ("Do walks and hit-by-pitches count in slugging?", "Walks and hit-by-pitches do not count", "slugging-percentage"),
+    ("How much do doubles and triples count for SLG?", "a double as two, a triple as three", "slugging-percentage"),
+    ("Is slugging percentage the same as batting average?", "not the percentage of at-bats that produce a hit", "slugging-percentage"),
+    ("Show a worked example of SLG with singles doubles and a home run.", "SLG is 8 / 10 = .800", "slugging-percentage"),
+    ("Does a double's SLG weight mean twice the run value of a single?", "not run value", "slugging-percentage"),
+])
+def test_on_base_and_slugging_definitions_retrieve_with_sources(rag, query, phrase, url_suffix):
+    hits = rag.retrieve(query)
+    assert any(hit.source_id == "stats_sabermetrics" and phrase in hit.text
+               and hit.url.endswith(url_suffix) for hit in hits), [
+        (hit.source_id, hit.section, round(hit.score, 3)) for hit in hits
+    ]
+
+
+def test_slg_example_keeps_arithmetic_and_illustrative_label_together(rag):
+    rag.ensure_ingested()
+    chunks = [chunk for chunk in rag._chunks if "SLG worked example:" in chunk.section]
+    assert len(chunks) == 1
+    assert "Illustrative example, not a real player's statistics" in chunks[0].text
+    assert "8 / 10 = .800" in chunks[0].text
+    assert "4 / 10 = .400" in chunks[0].text
+    assert chunks[0].url.endswith("slugging-percentage")
+
+
+def test_fip_citation_remains_specific_after_statistics_expansion(rag):
+    hits = rag.retrieve("Does FIP use strikes or strikeouts?")
+    assert any("FIP:" in hit.section and hit.url.endswith("fielding-independent-pitching") for hit in hits)
+
+
 def test_unverified_leaderboard_numbers_are_not_evidence(rag):
     text = (rag.corpus_dir / "history_records_achievements.md").read_text()
     assert "does not supply a complete current leaderboard" in text

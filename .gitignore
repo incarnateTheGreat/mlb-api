@@ -40,6 +40,8 @@ env/
 
 # Testing
 .pytest_cache/
+# Generated evaluation reports contain model output; curate before sharing.
+eval/results/
 .coverage
 htmlcov/
 .tox/

@@ -75,6 +75,33 @@ cases passed with unchanged retrieval defaults. `git diff --check` passed. Exist
 `datetime.utcnow()` deprecation warnings and unrelated ingestion-file static-analysis
 warnings remain; these results are not a full-project or live semantic evaluation.
 
+## December 4 follow-up — OBP and SLG foundations
+
+The existing statistics document explained OPS without defining its two components.
+Added short factual summaries for OBP and SLG, their different treatment of walks and
+hit-by-pitches, OBP exclusions (errors, fielder's choices, dropped third strikes, and
+sacrifice bunts), SLG hit weights, and a clearly labelled synthetic worked example.
+The example separates four hits from eight total bases in ten at-bats; it is not a
+player-stat lookup or a prediction. No live scores or player statistics were added.
+
+References inspected read-only on **December 4, 2026**:
+
+- [MLB OBP](https://www.mlb.com/glossary/standard-stats/on-base-percentage): credited
+  times on base and exclusions. This pass does not add a full OBP denominator formula.
+- [MLB SLG](https://www.mlb.com/glossary/standard-stats/slugging-percentage): total bases
+  per at-bat, hit weights, exclusion of walks/HBP, and bases versus actual run value.
+
+Each added section has a specific glossary citation. FIP's existing default reference
+is also explicitly mapped, so adding sections cannot accidentally repoint its citation.
+The same eight topic IDs remain in use; no source article bodies were stored or copied.
+`reference_only` and the pending human rights/factual review requirements are unchanged.
+
+Thirteen new offline tests cover retrieval of definitions, paraphrases, misleading
+premises, exclusions, citation URLs, and keeping the worked example's arithmetic and
+illustrative label in one passage. **207 focused tests passed** across corpus quality,
+the evaluation harness, and player comparisons, with unchanged retrieval defaults.
+These tests verify passage retrieval and application behavior, not real-model prose.
+
 ## Still pending before completing this milestone
 
 - Human factual review of all rewritten prose, including the verified primary-rulebook

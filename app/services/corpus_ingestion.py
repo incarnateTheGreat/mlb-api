@@ -108,6 +108,10 @@ APPROVED_SOURCES = {
         "section_urls": {
             "WAR: wins above replacement": "https://www.mlb.com/glossary/advanced-stats/wins-above-replacement",
             "OPS: on-base plus slugging": "https://www.mlb.com/glossary/standard-stats/on-base-plus-slugging",
+            "OBP: on-base percentage": "https://www.mlb.com/glossary/standard-stats/on-base-percentage",
+            "SLG: slugging percentage": "https://www.mlb.com/glossary/standard-stats/slugging-percentage",
+            "SLG worked example: total bases, not hits": "https://www.mlb.com/glossary/standard-stats/slugging-percentage",
+            "FIP: fielding independent pitching": "https://www.mlb.com/glossary/advanced-stats/fielding-independent-pitching",
             "Exit velocity and launch angle": "https://www.mlb.com/glossary/statcast/exit-velocity",
         },
         "license_type": "reference_only",

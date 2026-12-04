@@ -3,6 +3,30 @@
 Updated December 2, 2026. **Milestone 1 implemented; live readiness not established.**
 This document supersedes production-readiness claims in the historical milestone notes.
 
+## Current checkpoint — December 4, 2026
+
+The milestone descriptions below retain historical context. Current priority is to finish
+the offline eval tooling, then improve corpus quality/coverage; live model runs are deferred
+until an approved environment is available. pgvector remains deferred.
+
+- [x] Consolidate evaluation code under `eval/`, preserve legacy datasets, count failures,
+  and support single-case selection and offline inspection. See [eval/README.md](eval/README.md).
+  All **72 offline evaluator tests passed**; the 14-case dataset validates. This is
+  harness verification, not a successful live-model quality evaluation.
+- [ ] Run actual model baselines and semantic review in an approved environment (deferred).
+- [x] Add half-inning narrative synthesis with backend-calculated totals and reconciled
+  scoring attribution. See [GAME_QUESTIONS.md](GAME_QUESTIONS.md). Deployment prose
+  quality still needs confirmation; no claim of semantic entailment verification.
+- [x] Add source-backed OBP/SLG foundations to the existing statistics document, with
+  precise citations, exclusions, an illustrative example, and 13 retrieval regressions.
+  See [CORPUS_AUDIT.md](CORPUS_AUDIT.md).
+- [ ] Continue corpus improvements: source-review lifecycle/provenance, remaining
+  statistics and interpretation coverage, then additional rule/competition topics.
+  Human factual and rights reviews remain open; source accessibility is not a license.
+
+No live provider calls, database changes, or paid evaluation infrastructure were added
+in this checkpoint. Existing safeguards and retrieval thresholds remain unchanged.
+
 ## Goals and agreed order
 
 1. Protect the backend and prefer abstention over unsupported answers.
