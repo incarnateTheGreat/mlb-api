@@ -53,7 +53,38 @@ The tool reads one feed, validates contiguous ordered appearances, checks scoreb
 reconciliation, processes at most 1,000 appearances, and returns at most 30 selected
 appearances. Missing/inconsistent/capped evidence is partial or insufficient. It uses
 the existing 10-second game cache with tool/game/inning/half in the key; cached fetch
-times remain unchanged. No generation call is added.
+times remain unchanged.
+
+### Narrative summaries
+
+Complete, uncapped half-inning evidence with appearances now goes through an additional
+LLM synthesis step. The answer is a short baseball recap rather than an at-bat-index
+listing. `inning_evidence` remains unchanged for inspection or detailed UI rendering.
+Completed and in-progress halves can be summarized; partial, unavailable, not-started,
+and unplayed halves keep the deterministic response without a generation call.
+
+Only bounded typed outcomes, scores, names, outs, inning, half, and state are supplied.
+Raw feed descriptions, internal indexes, IDs, and timestamps are excluded. The original
+question is replaced with a fixed recap request after policy and selector validation.
+The prompt prohibits invented pitch details, runner movements, RBI attribution, team
+names, and causes. It also prohibits inferring a walk-off or final result from half-inning
+completion alone, or treating the first appearance's ending score as an inning baseline.
+
+Synthesis reuses the existing structured claim, citation-ID, numeric-literal, and
+plain-text checks. These are **not semantic entailment verification**: wrong attribution,
+unsupported prose, or incorrect use of an existing number may still pass. Approved-environment
+live evaluation must check factual faithfulness and narrative quality.
+
+If synthesis fails, abstains, times out, or fails validation, the response retains the
+recorded play list and citation with `status: "partial"`, `reason: "synthesis_unavailable"`,
+and a warning. Synthesis is bounded by both the model timeout and the remaining request
+budget, reserving time for the fallback. `policy_tokens` remains separate from generation
+usage in `model_info`; `model_ms` and `synthesis_ms` both describe the same generation
+interval and should not be added together. `query_mode: "tool"` still describes the
+evidence source, not the absence of an LLM call. No RAG lookup is added.
+
+The tool cache does not cache final narratives: repeated requests still run policy and
+synthesis. No model setting changed. Expect additional tokens and latency for this path.
 
 Policy guidance now distinguishes **unsupported capability** (allowed baseball
 question with unsupported intent) from **ambiguous wording** (clarification).
@@ -71,19 +102,21 @@ inning/half, `at_bat_index`, and its calculated category.
 
 The existing policy call runs first. For game context it also returns a constrained
 `game_intent`: `score`, `scoring_summary`, `lead_changes`, `inning_summary`, `unsupported`, or `clarify`.
-No second model call is required. Refusal or clarification always wins over an intent.
+No separate model call is required for intent classification. Eligible half-inning answers
+then use a synthesis call. Refusal or clarification always wins over an intent.
 
 For `auto` requests with a game selector:
 
 1. Missing/ambiguous intent → clarification, with no MLB lookup.
 2. Unsupported intent → explicit insufficient-evidence response, with no lookup.
 3. Supported intent → the fixed, read-only `get_game_scoring` or `get_inning_recap`
-   tool using the validated context ID; deterministic calculation, formatting, and citation.
+  tool using the validated context ID; deterministic evidence calculations and citations,
+  with narrative synthesis for eligible half-inning recaps.
 
 Invalid intent values fail policy validation; arbitrary names cannot select tools.
 Even if the classifier incorrectly allows an injected prompt, it cannot change the
-tool, arguments, endpoint, or output template. Classifier mistakes can still cause
-irrelevant answers or refusals: this is risk reduction, not jailbreak immunity.
+tool, arguments, or endpoint. Classifier and synthesis mistakes can still cause
+irrelevant answers, unsupported prose, or refusals: this is risk reduction, not jailbreak immunity.
 
 Explicit legacy `tool`, `rag`, and `hybrid` requests retain their existing behavior;
 they do not opt into this new auto-mode game route. Frontends should use `auto` for
@@ -121,7 +154,8 @@ this feature. Player and non-game routes are unchanged.
 
 | Situation                                      | Status / behavior                                                          |
 | ---------------------------------------------- | -------------------------------------------------------------------------- |
-| Supported view with complete evidence          | `answered`, tool citation and structured snapshot                          |
+| Supported view with complete evidence          | `answered`, tool citation and structured snapshot; narrative for eligible halves |
+| Half-inning synthesis unavailable or rejected  | `partial` / `synthesis_unavailable`; cited deterministic play list retained |
 | Preview game                                   | Explicit not-started status; no invented 0–0 score                         |
 | Score available, timeline incomplete or capped | `partial` for progression/lead questions; score-only can still be answered |
 | Missing scores or failed/mismatched feed       | `insufficient_evidence`; no invented facts                                 |
@@ -152,6 +186,12 @@ Half-inning extension validation: **391 targeted offline tests passed**, includi
 and the player-comparison and existing regression suites. The run reported 194 existing
 deprecation warnings. Live classifier accuracy and live-feed compatibility remain
 unverified; these tests use fake providers and blocked external HTTP transports.
+
+Narrative extension validation: **407 targeted offline tests passed**, including
+the reported rally as a synthetic feed fixture, successful fake-provider synthesis,
+token accounting, invalid-output fallback, model/remaining-budget timeouts, policy
+precedence, and cached-evidence behavior. The run reported 211 existing deprecation
+warnings. Fake-provider prose does not establish live model faithfulness or quality.
 
 Before exposing the input broadly, evaluate these questions in an approved staging
 environment, under a cost cap. Do not call model providers from the company laptop.

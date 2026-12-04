@@ -26,7 +26,8 @@ from app.services.copilot_diagnostics import (
     evidence_metadata, exception_metadata, message_metadata, safe_label, text_metadata,
 )
 from app.services.copilot_policy import (
-    POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, PolicyDecision, parse_policy_decision,
+    POLICY_SYSTEM_PROMPT, SYNTHESIS_SYSTEM_PROMPT, INNING_SYNTHESIS_SYSTEM_PROMPT,
+    PolicyDecision, parse_policy_decision,
     normalize_json_envelope,
 )
 from app.services.game_scoring import render_game_snapshot
@@ -235,8 +236,8 @@ class CopilotService:
         if request.context and request.context.comparison_season is not None:
             return await answer_player_comparison(self, request, response, decision, start)
 
-        # The game-page auto route is bounded and deterministic after policy/intent
-        # classification. Explicit legacy tool/rag/hybrid modes remain unchanged.
+        # Game-page evidence is deterministic; half-inning prose may be synthesized.
+        # Explicit legacy tool/rag/hybrid modes remain unchanged.
         if self._uses_game_scoring(request):
             return await self._answer_game_question(request, response, decision, start)
 
@@ -442,7 +443,42 @@ class CopilotService:
         # A bounded, deterministic fact summary avoids passing arbitrary API fields as instructions.
         return tool_answer, [Evidence(id="T1", content=tool_answer, citation=citation)]
 
-    async def _synthesize(self, request, evidence, tool_ok, response) -> GroundedAnswer | None:
+    async def _summarize_inning(self, request, response, start):
+        """Optional narrative over bounded evidence; preserve facts on any failure."""
+        recap = response.inning_evidence
+        if not recap.data_complete or recap.truncated or not recap.appearances or recap.state not in {"completed", "in_progress"}:
+            return
+        # Exclude irrelevant numeric IDs/timestamps from the literal-validation pool.
+        content = recap.model_dump(include={"inning", "half", "state", "appearances"})
+        for appearance in content["appearances"]:
+            appearance.pop("at_bat_index")
+        evidence = [Evidence("T1", json.dumps(content), response.citations[0])]
+        # Policy already selected the operation; do not forward arbitrary user instructions.
+        summary_request = request.model_copy(update={
+            "query": f"Recap the {recap.half} of inning {recap.inning} from the supplied snapshot.",
+        })
+        remaining = self.settings.copilot_max_total_latency_ms / 1000 - (time.monotonic() - start) - 0.05
+        model_start = time.monotonic()
+        answer = None
+        try:
+            if remaining > 0:
+                async with asyncio.timeout(remaining):
+                    answer = await self._synthesize(
+                        summary_request, evidence, True, response,
+                        system_prompt=INNING_SYNTHESIS_SYSTEM_PROMPT,
+                    )
+        except TimeoutError:
+            response.warnings.append("Inning narrative exceeded the remaining time budget")
+        finally:
+            response.timing.model_ms = self._elapsed(model_start)
+            response.timing.synthesis_ms = response.timing.model_ms
+        if answer is not None and answer.status == "answered":
+            self._render_answer(answer, evidence, response, True)
+        else:
+            response.status, response.reason = "partial", "synthesis_unavailable"
+            response.warnings.append("Narrative unavailable; showing recorded half-inning outcomes instead")
+
+    async def _synthesize(self, request, evidence, tool_ok, response, *, system_prompt=SYNTHESIS_SYSTEM_PROMPT) -> GroundedAnswer | None:
         if self.mock_llm_enabled:
             await asyncio.sleep(self.mock_llm_latency_ms / 1000)
             response.warnings.append("Mock LLM mode enabled; synthesis output is simulated")
@@ -467,7 +503,8 @@ class CopilotService:
                              for e in evidence],
             })
             async with asyncio.timeout(self.settings.copilot_model_timeout_ms / 1000):
-                text = await self._generate(payload, request.max_tokens, response, diagnostics=diagnostics)
+                text = await self._generate(payload, request.max_tokens, response, diagnostics=diagnostics,
+                                            system_prompt=system_prompt)
             diagnostics.update(text_metadata(text))
             diagnostics["stage"] = "synthesis_json_validation"
             normalized = normalize_json_envelope(text)
@@ -514,7 +551,7 @@ class CopilotService:
                 diagnostics["rejection_reason"] = "unsupported_numeric_literal"
                 raise ValueError("Unsupported numeric literal")
 
-    async def _generate(self, payload, max_tokens, response, *, diagnostics=None) -> str:
+    async def _generate(self, payload, max_tokens, response, *, diagnostics=None, system_prompt=SYNTHESIS_SYSTEM_PROMPT) -> str:
         diagnostics = diagnostics if diagnostics is not None else {}
         models = list(dict.fromkeys(filter(None, [self.model, self.settings.copilot_fallback_model])))
         for model in models:
@@ -525,7 +562,7 @@ class CopilotService:
                     diagnostics["stage"] = "provider_request"
                     message = await client.messages.create(
                         model=model, max_tokens=min(max_tokens, self.settings.copilot_max_tokens),
-                        system=SYNTHESIS_SYSTEM_PROMPT,
+                        system=system_prompt,
                         messages=[{"role": "user", "content": payload}],
                     )
                     diagnostics["stage"] = "response_metadata"

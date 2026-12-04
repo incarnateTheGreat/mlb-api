@@ -51,4 +51,6 @@ async def answer_inning_question(service, request, response, start):
         response.status = "partial" if recap.appearances else "insufficient_evidence"
         response.reason, response.confidence = "inning_evidence_incomplete", "low"
         response.warnings.append("The feed cannot establish a complete half-inning recap")
+    else:
+        await service._summarize_inning(request, response, start)
     return service._finish(response, start)
