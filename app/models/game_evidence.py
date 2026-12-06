@@ -4,7 +4,14 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-GameQuestionIntent = Literal["score", "scoring_summary", "lead_changes", "inning_summary", "unsupported", "clarify"]
+GameQuestionIntent = Literal["score", "scoring_summary", "lead_changes", "inning_summary", "selected_appearance", "unsupported", "clarify"]
+
+
+class AppearanceSelector(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    game_pk: int = Field(gt=0)
+    at_bat_index: int = Field(ge=0)
 
 
 class InningSelector(BaseModel):
@@ -49,6 +56,22 @@ class InningAppearance(BaseModel):
     credited_rbi: int | None = Field(default=None, ge=0, le=4)
     scoring_attribution: Literal["verified", "unavailable"] = "unavailable"
     scoring_runners: list[ScoringRunner] = Field(default_factory=list, max_length=20)
+
+
+class SelectedAppearance(BaseModel):
+    """One exact feed entry, not an inferred pitch sequence or out mechanism."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    game_id: int = Field(strict=True, gt=0)
+    at_bat_index: int = Field(strict=True, ge=0)
+    fetched_at: AwareDatetime
+    source_timestamp: str | None = Field(default=None, max_length=32)
+    state: Literal["completed", "in_progress", "unavailable"] = "unavailable"
+    inning: int | None = Field(default=None, strict=True, ge=1, le=99)
+    half: Literal["top", "bottom"] | None = None
+    event_type: str | None = Field(default=None, max_length=60)
+    appearance: InningAppearance | None = None
 
 
 class InningRecap(BaseModel):

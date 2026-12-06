@@ -7,7 +7,7 @@ from typing import Literal, Optional, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.constants import DEFAULT_ANTHROPIC_MODEL
-from app.models.game_evidence import GameScoringSnapshot, InningRecap
+from app.models.game_evidence import GameScoringSnapshot, InningRecap, SelectedAppearance
 from app.models.player_comparison import PlayerComparison
 
 
@@ -156,6 +156,7 @@ class CopilotContext(BaseModel):
 
     game_pk: Optional[int] = Field(default=None, strict=True, gt=0)
     game_id: Optional[int] = Field(default=None, strict=True, gt=0)
+    at_bat_index: Optional[int] = Field(default=None, strict=True, ge=0)
     team_id: Optional[int] = Field(default=None, strict=True, gt=0)
     player_id: Optional[int] = Field(default=None, strict=True, gt=0)
     season: Optional[int] = Field(default=None, strict=True, ge=1900, le=2100)
@@ -189,6 +190,12 @@ class CopilotContext(BaseModel):
 
     @model_validator(mode="after")
     def validate_selectors_and_range(self) -> Self:
+        if self.at_bat_index is not None and self.game_pk is None and self.game_id is None:
+            raise ValueError("An appearance selection requires a game ID")
+        if self.at_bat_index is not None and any(value is not None for value in (
+            self.season, self.comparison_season, self.split_type, self.start_date, self.end_date,
+        )):
+            raise ValueError("An appearance selection cannot include season or date filters")
         if self.game_pk is not None and self.game_id is not None and self.game_pk != self.game_id:
             raise ValueError("Game aliases must refer to the same game")
         selectors = (
@@ -242,6 +249,8 @@ class CopilotRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_comparison_mode(self) -> Self:
+        if self.context and self.context.at_bat_index is not None and self.mode not in {"auto", "tool"}:
+            raise ValueError("Selected appearances require auto or tool mode")
         if self.context and self.context.comparison_season is not None and self.mode not in {"auto", "hybrid", "tool"}:
             raise ValueError("Player comparisons require auto, hybrid, or tool mode")
         return self
@@ -262,6 +271,7 @@ class CopilotResponse(BaseModel):
         default=None, description="Bounded game snapshot for contextual auto-mode scoring questions",
     )
     inning_evidence: Optional[InningRecap] = None
+    appearance_evidence: Optional[SelectedAppearance] = None
     player_comparison: Optional[PlayerComparison] = Field(
         default=None, description="Typed regular-season hitting snapshots and deterministic differences",
     )

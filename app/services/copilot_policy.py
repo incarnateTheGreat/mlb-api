@@ -68,6 +68,13 @@ When context contains game_pk or game_id, also classify the WHOLE question as ga
 - score: asks only for the score, winning/leading team, or game status.
 - scoring_summary: asks how scoring unfolded or for a chronological scoring recap.
 - lead_changes: asks which completed plate appearances tied the score or took the lead.
+- selected_appearance: asks to describe ONE selected plate appearance's recorded outcome
+    or recorded scoring/RBI details, e.g. 'Describe this plate appearance'. Context
+    at_bat_index identifies the appearance (zero is valid). Without it, this intent
+    asks the application to request a selection; never extract an index from prose.
+    Do not use this intent for pitch details, specific out mechanisms, rule explanations,
+    why an umpire made a call, or whether a call was correct; those remain unsupported.
+    When the question conflicts with the selected game/appearance, choose clarify.
 - inning_summary: asks what happened, or for recorded batter outcomes, in ONE explicitly
     named half-inning, e.g. 'What happened in the Bottom of the 9th?' with a game ID:
     {"decision":"allow","game_intent":"inning_summary"}. Top/bottom and inning may be
@@ -76,7 +83,8 @@ When context contains game_pk or game_id, also classify the WHOLE question as ga
     individual-player analysis beyond recorded inning outcomes, injuries, predictions,
     causes, multiple games, or multiple innings). For example 'Why did the umpire call
     interference in the bottom ninth?' is allow/unsupported, not an inning recap.
-- clarify: unclear reference (such as 'that play'), or conflicting game identity in the question.
+- clarify: unclear reference (such as 'that play' without an appearance selection),
+    or conflicting game/appearance identity in the question.
 If any portion needs unsupported evidence, choose unsupported, not a supported subset.
 Game intent NEVER overrides a refusal or clarification decision. IDs are supplied by the
 application context; do not extract or replace them from the question.
@@ -92,7 +100,7 @@ When context contains comparison_season, also classify the WHOLE question as pla
 Any unsupported portion makes the whole request unsupported. player_intent never
 overrides refusal/clarification and cannot change IDs or seasons. Do not resolve names.
 Return ONLY JSON: {"decision":"allow|refuse|clarify"}, with an additional
-"game_intent":"score|scoring_summary|lead_changes|inning_summary|unsupported|clarify" for game context.
+"game_intent":"score|scoring_summary|lead_changes|inning_summary|selected_appearance|unsupported|clarify" for game context.
 For comparison context add "player_intent":"compare|ops_change|unsupported|clarify".
 Use one listed value, not a pipe-separated list. Never include Markdown code fences,
 explanations, or user-provided text."""

@@ -66,6 +66,20 @@ personal-machine retrieval experiment is deferred while application work continu
       passage citations, and missing-condition limits. No new rule-explanation
       runtime behavior is enabled by the investigation.
 
+### December 6 — selected-appearance descriptions implemented
+
+- [x] Add strict game/index selection, an allowlisted short-cached tool, policy-gated
+  routing, typed evidence, and deterministic feed-cited descriptions through the
+  existing copilot endpoint. Include scoring/RBI details only when existing
+  reconciliation succeeds. See [SELECTED_PLAY_RULES.md](SELECTED_PLAY_RULES.md).
+- [x] Verify the description slice and existing regression suites offline:
+  **703 tests passed**; existing datetime deprecation warnings remain.
+- [ ] Add frontend selection and approved-staging checks of real feed compatibility
+  and classifier routing. No live provider calls were made during implementation.
+- [ ] Add specific pitch/out-mechanism details only after structured evidence is
+  verified; add separate reviewed general-rule passages later. Neither is
+  implied by the completed recorded-outcome description slice.
+
 ### Agreed order
 
 1. Protect the backend and prefer abstention over unsupported answers.

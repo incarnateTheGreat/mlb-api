@@ -32,6 +32,7 @@ from app.services.copilot_policy import (
 )
 from app.services.game_scoring import render_game_snapshot
 from app.services.inning_answers import answer_inning_question
+from app.services.appearance_answers import answer_appearance_question
 from app.services.player_comparison_answers import answer_player_comparison
 from app.services.rag_service import get_rag_service
 from app.services.rate_limiter import get_rate_limiter
@@ -237,7 +238,7 @@ class CopilotService:
             return await answer_player_comparison(self, request, response, decision, start)
 
         # Game-page evidence is deterministic; half-inning prose may be synthesized.
-        # Explicit legacy tool/rag/hybrid modes remain unchanged.
+        # Legacy modes remain unchanged unless an explicit appearance is selected.
         if self._uses_game_scoring(request):
             return await self._answer_game_question(request, response, decision, start)
 
@@ -260,18 +261,29 @@ class CopilotService:
     @staticmethod
     def _clarification_message(request: CopilotRequest) -> str:
         if request.context and (request.context.game_pk or request.context.game_id):
-            return "For the selected game, ask for the score, scoring progression, or one half-inning such as 'bottom of the 9th'."
+            return ("For the selected game, ask for the score, scoring progression, one half-inning "
+                    "such as 'bottom of the 9th', or the recorded outcome of an explicitly selected plate appearance.")
         return "Please clarify the public baseball question you want answered."
 
     @staticmethod
     def _uses_game_scoring(request: CopilotRequest) -> bool:
+        if request.context and request.context.at_bat_index is not None:
+            return True
         return bool(request.mode == "auto" and request.context and (
             request.context.game_pk is not None or request.context.game_id is not None
         ))
 
+    @staticmethod
+    def _appearance_question_conflicts(request, intent) -> bool:
+        return request.context.at_bat_index is not None and intent not in {"selected_appearance", "unsupported"}
+
     async def _answer_game_question(self, request, response, decision, start):
         response.query_mode = "tool"
         intent = decision.game_intent
+        if self._appearance_question_conflicts(request, intent):
+            response.status, response.reason = "clarification_required", "conflicting_appearance_question"
+            response.answer = "Ask to describe the selected plate appearance, or clear that selection for another game view."
+            return self._finish(response, start)
         if intent is None or intent == "clarify":
             response.status, response.reason = "clarification_required", "ambiguous_game_question"
             response.answer = self._clarification_message(request)
@@ -279,12 +291,14 @@ class CopilotService:
         if intent == "unsupported":
             response.status, response.reason = "insufficient_evidence", "unsupported_game_question"
             response.answer = (
-                "This game view supports the score, scoring changes, and recorded outcomes in one half-inning. "
+                "This game view supports the score, scoring changes, and recorded outcomes in one half-inning or selected appearance. "
                 "It does not explain rules, umpire decisions, player performance causes, or predictions."
             )
             return self._finish(response, start)
         if intent == "inning_summary":
             return await answer_inning_question(self, request, response, start)
+        if intent == "selected_appearance":
+            return await answer_appearance_question(self, request, response, start)
         game_id = request.context.game_pk or request.context.game_id
         name = ToolType.GET_GAME_SCORING.value
         snapshot = await self._fetch_game_scoring(game_id, response)

@@ -1,7 +1,57 @@
-# Selected-appearance rule explanations: proposed first slice
+# Evidence-backed selected-appearance descriptions and rule explanations
 
-December 5, 2026 — investigation/design only. No new selector, tool, intent,
-endpoint, or runtime explanation has been enabled.
+Updated December 6, 2026 — **backend description slice implemented** in the
+existing copilot endpoint. General rule explanations, pitch/out-mechanism details,
+and frontend selection UI remain future work. Live readiness is not established.
+
+## Implemented API
+
+Send `POST /analysis/copilot/query` with the existing CSRF protection:
+
+```json
+{
+  "query": "Describe this plate appearance",
+  "mode": "auto",
+  "context": {"game_pk": 824833, "at_bat_index": 51}
+}
+```
+
+Use the exact zero-based `at_bat_index` returned by the feed/inning evidence, not
+the position in a filtered UI list. The example IDs are illustrative, not a live
+feed certification. `game_id` is also accepted as the existing game alias.
+
+- Both `auto` and `tool` modes support an explicit selection; `rag` and `hybrid`
+  are rejected for this first description slice. Game ID is required. Indices must
+  be nonnegative integers; booleans/strings and season/date filters are rejected.
+- Existing policy classification runs first, using the new `selected_appearance`
+  intent. Refusal, ambiguity, unsupported questions, and conflicting intents prevent
+  lookup. An explicit description request without an index asks for a selection;
+  the backend never extracts or substitutes an index from prose.
+- The allowlisted `get_selected_appearance` tool fetches one feed, validates its
+  game and bounded contiguous appearance identities, and resolves the exact index.
+  Raw descriptions and pitch commentary are excluded. Scoring details reuse
+  existing inning reconciliation. A truncated inning recap can still leave an
+  exact recorded outcome usable, but does not supply scoring attribution.
+- Responses include `appearance_evidence`, a tool citation scoped to game/index,
+  and deterministic prose. The evidence retains the event code, inning/half,
+  selected appearance, fetch time, and source timestamp when supplied. No RAG or
+  generative synthesis runs for this view; the existing policy model call remains.
+- Completed allowlisted outcomes return `answered` for this bounded description,
+  not a claim that every play detail is known. Missing scoring details shorten the
+  description; they never become zero RBI or an inferred cause. A live unfinished
+  appearance returns `partial` with no completed outcome. Missing, invalid, unknown,
+  or unresolved feed selections return `insufficient_evidence`.
+- The full selector participates in the existing 10-second cache. Hits retain
+  original fetch provenance; refresh can pick up feed corrections. Retry,
+  cancellation, and deep-copy isolation use the existing registry behavior.
+
+Implementation: [appearance evidence](app/services/appearance_evidence.py),
+[answer orchestration](app/services/appearance_answers.py),
+[contracts](app/models/game_evidence.py), and [tools](app/services/tools.py).
+
+Frontend work remains: provide selection using the real appearance index, send it
+with the game ID, clear it when changing views, and display citations, fetch time,
+and partial/unavailable states. This backend workspace does not implement that UI.
 
 ## Why an appearance, not an arbitrary play?
 
@@ -10,19 +60,56 @@ with `at_bat_index`. The [normalizer](app/services/inning_recap.py) validates or
 contiguous feed entries and exposes bounded outcomes, completion, batter labels,
 post-appearance scores/outs, and separately reconciled scoring information.
 
-It does not establish a pitch-by-pitch sequence, legal catch of strike three,
+Neither the recap nor the new selected-appearance description establishes a
+pitch-by-pitch sequence, legal catch of strike three,
 pre-play base occupancy, or umpire reasoning. A display outcome is not a proof of
 all conditions in a rule. The current recap synthesis also omits the appearance
 index from its model payload; adding prose there is not a selected-play contract.
 
+## Goal: describe this appearance using verified evidence
+
+The goal is more than displaying “out” or attaching a generic rule definition.
+Describe what the selected feed entry establishes, adding detail only when its
+supporting structured evidence has been validated. “Verified” here means checked
+against the feed and internal consistency requirements, not independently verified
+against video or an umpire's judgment. Feed corrections can change the account.
+
+| Description                                             | Required evidence                                                                                                  | Current readiness                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| “The feed records a single.”                            | Completed appearance and allowlisted `result.eventType`                                                            | Already normalized for inning recaps                                            |
+| “The feed records a grounded-into-double-play outcome.” | That exact recorded event code, not a generic out label                                                            | Already normalized; does not identify which runners were retired or how         |
+| “The batter singled and was credited with two RBI.”     | Recorded single, reconciled score changes and scoring movements, and verified `credited_rbi = 2`                   | Already available when inning scoring reconciliation succeeds                   |
+| “The batter struck out swinging.”                       | Strikeout outcome plus a validated, linked terminal pitch event establishing a swing and miss                      | Additional normalization and tests required; retirement is a separate claim     |
+| “The batter was retired at first.”                      | Explicit out movement tied to the batter's identity and selected event, consistent with the recorded outs          | Additional normalization and tests required; do not infer from a strikeout code |
+| “The runner was tagged out at second.”                  | Identified runner, explicit out/base evidence, and structured evidence distinguishing a tag from a force or appeal | Not established by the current normalized evidence                              |
+
+These are conditional examples, not promises that every feed supplies all the
+necessary fields. Missing detail must shorten the description or produce an
+explicit limit, never invite a model to fill in a plausible account. Do not call a
+recorded result an explanation of the physical mechanism unless that mechanism is
+also supported.
+
+Existing [inning scoring reconciliation](app/services/inning_scoring.py) separates
+score changes from RBI and verifies scoring runner identities, movements, and
+event attribution. Reuse those checks where applicable. A two-run score change
+alone does not establish a two-RBI hit: an error or wild pitch can also contribute.
+Likewise, a double-play outcome does not identify the two retired players, and a
+strikeout does not automatically mean the batter was retired.
+
 ## Recommended minimum behavior
 
-Offer **“Explain this recorded outcome”**, initially for a completed `strikeout`
-or ordinary `walk`. Exclude compound outcomes and intentional walks from this first
-allowlist until their separate behavior is specified. Use deterministic facts plus
-a reviewed rule passage; a new generative synthesis step is unnecessary initially.
+First offer **“Describe this plate appearance”** using an exact selection and the
+existing allowlisted recorded outcomes. Add scoring/RBI details only when the
+existing reconciliation succeeds. Compound outcomes can be reported as recorded
+labels, but not expanded into an unsupported sequence of outs or runner movements.
+Do not require RAG merely to describe a tool-backed fact.
 
-Render three clearly separated sections:
+Separately offer a general rule explanation, initially for a completed `strikeout`
+or ordinary `walk`. Exclude compound outcomes and intentional walks from this first
+rule allowlist until their separate behavior is specified. Use deterministic facts
+plus a reviewed rule passage; a new generative synthesis step is unnecessary initially.
+
+For the rule-explanation view, render three clearly separated sections:
 
 1. **Recorded fact:** the selected feed entry records the outcome, identified by
    game, appearance, inning/half, and fetch time, with a tool citation.
@@ -41,17 +128,18 @@ uncaught third strike on this play. For a walk, the general four-ball rule likew
 does not prove that four physical pitches were thrown or explain a particular ball
 call.
 
-## Proposed identity and evidence contract
+## Identity and evidence contract
 
 - Require strict positive `game_pk` and nonnegative integer `at_bat_index` selectors;
   reject booleans, strings, extra fields, and conflicting selected game context.
-- If inning/half are supplied as cross-checks, require both and verify them against
-  the exact entry. Never choose a nearby entry or guess “last play.” Missing or
-  ambiguous user selection needs clarification before lookup.
+- Inning/half cross-check inputs are not implemented; they are rejected as extra
+  fields. A future extension must require both and verify them against the exact
+  entry. Never choose a nearby entry or guess “last play.” Missing or ambiguous
+  user selection needs clarification before lookup.
 - Resolve against one bounded, validated feed snapshot. Retain the allowlisted raw
   event code separately from the display label, plus identity, completion, and
   provenance. Do not parse `result.description` to fill missing facts.
-- A future selected-appearance cache key must include the full selector. Keep
+- The selected-appearance cache key includes the full selector. Keep
   original fetch/source provenance, short live-game freshness, and explicit missing
   fields; do not silently relabel a cached snapshot as current. Feed corrections
   require revalidation on refresh, not a promise that the index is an immutable ID.
@@ -60,7 +148,7 @@ call.
   not yield a completed-outcome explanation. Distinguish invalid input, needed
   clarification, and unavailable evidence rather than converting them to guesses.
 
-## Rule evidence and exclusions
+## Planned rule evidence and exclusions
 
 The existing [balls/strikes document](app/rag_corpus/rules_strikes_balls.md) has
 relevant “Strikeouts and an uncaught third strike” and “Reading the count” sections.
@@ -72,7 +160,7 @@ If the required passage is missing or ineligible, retain only the recorded fact
 and say the rule explanation is unavailable. Do not synthesize the missing rule.
 Human factual, applicability, and source-rights review remain release gates.
 
-Not supported by the first slice:
+Not supported by the initial rule-explanation slice:
 
 - “Why did the umpire call that?” or whether a call was correct.
 - Whether a third strike was caught, whether first was occupied beforehand, or
@@ -81,25 +169,57 @@ Not supported by the first slice:
   intent, or a runner's legal entitlement to advance.
 - HBP-specific justification: the current balls/strikes passage does not supply
   the necessary rule coverage.
-- A selected pitch, replay review, compound outcome, or unsupported event code.
+- A selected pitch, replay review, rule justification for a compound outcome, or
+  an unsupported event code. A known compound outcome may still be described as
+  the feed's recorded label in the description view.
 
 Post-appearance `outs` cannot substitute for a verified pre-play state or individual
 out mechanism. Do not infer these details from raw commentary or a model's knowledge.
 
 ## Implementation and acceptance order
 
+Steps 1–2 and the backend routing portion of step 3 are implemented. The remaining
+items describe follow-up work, not currently supported behavior.
+
 1. Add a strict selector and bounded selected-appearance evidence builder with
-   exact-match tests; preserve current score/inning/comparison behavior.
-2. Add narrow event-to-rule eligibility and deterministic rendering with separate
-   fact/rule citations and explicit missing-condition language.
+   exact-match tests; preserve current score/inning/comparison behavior. Reuse
+   existing outcome and scoring reconciliation rather than interpreting raw prose.
+2. Add deterministic, cited descriptions of recorded outcomes and any reconciled
+   scoring/RBI details. Test that missing evidence removes detail rather than
+   changing a missing value to zero or inventing a cause.
 3. Add explicit routing and frontend selection. Never silently change an existing
-   inning-summary request into a rule explanation or widen policy capabilities.
-4. Add offline fixtures for completed strikeouts (including safe-reaching cases),
-   walks, incomplete/unknown/compound outcomes, missing/mismatched/duplicate IDs,
+   inning-summary request into a different feature or widen policy capabilities.
+4. Extend detail only after validating the relevant structured feed fields. Link
+   pitch and runner events to the exact appearance, distinguish batter and other
+   runner identities, and reconcile outs. Ambiguous, duplicate, contradictory, or
+   unlinked events must not establish a specific out mechanism. Validate representative
+   feed samples before claiming live compatibility; synthetic fixtures alone cannot.
+5. Add narrow event-to-rule eligibility with separate fact/rule citations and
+   explicit missing-condition language. General rules must not establish missing
+   play-specific conditions.
+6. Add offline fixtures for completed strikeouts (including safe-reaching cases),
+   hits with verified RBI versus runs scored on errors, walks, incomplete/unknown/
+   compound outcomes, missing/mismatched/duplicate IDs, ambiguous out movements,
    corrections and cache provenance, absent/wrong passages, injected commentary,
    policy refusals, and cancellation. Assert both required text and forbidden claims.
-5. Review the fact/rule distinction in the UI and approved staging; test any future
+7. Review the fact/rule distinction in the UI and approved staging; test any future
    model routing separately from deterministic evidence correctness.
 
-This is the recommended next feature slice, not an implemented capability. It does
-not depend on embeddings, pgvector, database migrations, or a new model-provider call.
+The description slice does not depend on embeddings, pgvector, database migrations,
+or a new synthesis call. Offline tests use fake policy responses and blocked HTTP;
+they do not establish live classifier accuracy or live-feed compatibility. These
+remain approved-staging review gates before broad exposure.
+
+## Offline validation — December 6
+
+[tests/test_selected_appearance_offline.py](tests/test_selected_appearance_offline.py)
+covers strict selectors (including index zero), allowlisted outcomes, unknown and
+malformed feeds, completed versus in-progress states, scored runs versus RBI,
+unsafe text exclusion, policy precedence, missing selectors, exact cache keys,
+feed corrections, retries, cancellation, mismatched tool evidence, and the
+CSRF-protected HTTP/OpenAPI contract.
+
+The targeted regression suite passed **703 tests**, with 265 existing datetime
+deprecation warnings. Editor diagnostics and `git diff --check` were clean. This
+was not a full-project or live-model evaluation. No live provider requests, model
+downloads, database migrations, or deployment were performed.
