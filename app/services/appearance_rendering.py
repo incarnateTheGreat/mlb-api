@@ -42,13 +42,35 @@ def _outcome_sentence(evidence: SelectedAppearance) -> str:
     if evidence.event_type == "home_run":
         label = _home_run_label(item)
         verb = f"hit a {label} home run" if label else "hit a home run"
+    if _walk_off_hit(evidence):
+        label = _home_run_label(item) if evidence.event_type == "home_run" else None
+        outcome = f"{label} home run" if label else item.outcome
+        verb = f"hit a walk-off {outcome}"
     when = f"in the {evidence.half} of the {_ordinal(evidence.inning)}"
     if verb:
         return f"{batter} {verb} {when}."
     return f"In the {evidence.half} of the {_ordinal(evidence.inning)}, the feed records {item.outcome} for {batter}."
 
 
+def _walk_off_hit(evidence: SelectedAppearance) -> bool:
+    """A walk-off during an appearance does not necessarily mean its hit caused it."""
+    item = evidence.appearance
+    if evidence.walk_off is None or evidence.event_type not in {"single", "double", "triple", "home_run"}:
+        return False
+    return bool(
+        item.scoring_attribution == "verified" and item.runs_scored
+        and item.credited_rbi == item.runs_scored == len(item.scoring_runners)
+        and all(row.event == item.outcome and row.rbi_credit for row in item.scoring_runners)
+    )
+
+
 def _impact_sentence(evidence: SelectedAppearance) -> str | None:
+    if evidence.walk_off is not None:
+        ending = evidence.walk_off
+        score = f"{ending.home_score}–{ending.away_score}"
+        if _walk_off_hit(evidence):
+            return f"The home side won {score}."
+        return f"The home side won {score} on a walk-off during this appearance."
     impact = evidence.score_impact
     if impact is None:
         return None
@@ -108,7 +130,7 @@ def render_selected_appearance(evidence: SelectedAppearance) -> str:
     if impact:
         lines.append(impact)
     item = evidence.appearance
-    if item.runs_scored and not (evidence.event_type == "home_run" and _home_run_label(item)):
+    if item.runs_scored and not _walk_off_hit(evidence) and not (evidence.event_type == "home_run" and _home_run_label(item)):
         count = item.runs_scored
         lines.append(f"{count} {'run scored' if count == 1 else 'runs scored'} during the appearance.")
     lines.extend(_scoring_sentences(item))

@@ -78,6 +78,11 @@ personal-machine retrieval experiment is deferred while application work continu
       and outcome-specific caveats. Home-run sizing requires reconciled attribution,
       not just score changes. **736 targeted offline tests passed**; no additional
       synthesis calls. IDs/fetch timestamps remain in the structured evidence.
+- [x] Identify verified walk-off endings using explicit final-game status,
+      scheduled innings, last-appearance identity, outs, and reconciled final scores.
+      Keep winning-run evidence separate from hit attribution. **791 targeted
+      offline tests passed**; reported deployed examples still need retesting with
+      the additional final-game checks. No live requests were made for this extension.
 - [ ] Add frontend selection and approved-staging checks of real feed compatibility
       and classifier routing. No live provider calls were made during implementation.
 - [ ] Add specific pitch/out-mechanism details only after structured evidence is

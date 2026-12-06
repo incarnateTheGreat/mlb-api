@@ -6,6 +6,7 @@ import time
 from app.models.analysis import Citation, ToolCall
 from app.models.game_evidence import AppearanceSelector, SelectedAppearance
 from app.services.appearance_evidence import render_selected_appearance
+from app.services.appearance_walk_off import walk_off_matches
 from app.services.inning_recap import OUTCOMES
 from app.services.game_scoring import _transition
 from app.services.tools import ToolType
@@ -30,6 +31,8 @@ def _impact_matches(evidence: SelectedAppearance) -> bool:
 
 def _matches(evidence: SelectedAppearance, selector: AppearanceSelector) -> bool:
     if (evidence.game_id, evidence.at_bat_index) != (selector.game_pk, selector.at_bat_index):
+        return False
+    if evidence.walk_off is not None and not walk_off_matches(evidence, evidence.walk_off):
         return False
     item = evidence.appearance
     if evidence.state != "completed":

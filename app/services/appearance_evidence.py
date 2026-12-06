@@ -6,6 +6,7 @@ from app.models.game_evidence import AppearanceSelector, InningSelector, Selecte
 from app.services.game_scoring import _mapping, build_game_snapshot
 from app.services.inning_recap import OUTCOMES, _appearance, _ordered_plays, build_inning_recap
 from app.services.appearance_rendering import render_selected_appearance  # Re-export existing public entry point.
+from app.services.appearance_walk_off import build_walk_off
 
 
 def build_selected_appearance(feed: dict, selector: AppearanceSelector, fetched_at: datetime) -> SelectedAppearance:
@@ -46,4 +47,5 @@ def build_selected_appearance(feed: dict, selector: AppearanceSelector, fetched_
     if snapshot.timeline_issue in {None, "play_data_truncated"}:
         evidence.score_impact = next((row for row in snapshot.transitions
                                      if row.at_bat_index == selector.at_bat_index), None)
+    evidence.walk_off = build_walk_off(feed, snapshot, plays, evidence)
     return evidence

@@ -86,7 +86,8 @@ Safeguards and limits:
   scoring transitions: targets beyond that cap have no impact label. A null
   `score_impact` means unavailable or no scoring transition, not proof of no change.
 - Being tied after a scoreless appearance does not make that appearance a tying
-  event. A lead change does not establish a walk-off or the eventual winner.
+  event. A lead change alone does not establish a walk-off or the eventual winner;
+  the additional final-game checks below are required.
 - The generic umpire warning is removed. Strikeouts retain their specific
   retirement/pitch limitations; out outcomes retain an out-mechanism limitation;
   unverified scoring attribution retains its own warning. A verified home run
@@ -99,6 +100,56 @@ Rendering templates live in
 [app/services/appearance_rendering.py](app/services/appearance_rendering.py).
 The fixture is constructed offline; it is not a downloaded full history of the
 reported game and does not independently verify its eventual result.
+
+## Verified walk-off endings — December 6
+
+Descriptions now identify game-ending wins when the selected appearance is a
+verified walk-off. For a synthetic fixture based on the reported Durbin single:
+
+> Caleb Durbin hit a walk-off single in the bottom of the 13th. The home side
+> won 12–11. The batter was credited with 1 RBI. Nick Sogard scored on the single. [1]
+
+The scorer and batter remain distinct: this does not say Durbin scored the run.
+The request body and endpoint are unchanged. A new optional
+`appearance_evidence.walk_off` object retains the checked final-game context:
+game state/detail, last appearance index, scheduled innings, final inning/state,
+final outs, and away/home final scores. Null means a walk-off is **not established**,
+not a definitive statement that the event was not a walk-off.
+
+The same feed must establish all of the following:
+
+- Abstract and detailed game states both equal `Final`. If present, coded state
+  and status code must equal `F`. `Game Over`, incomplete, suspended, forfeited,
+  and exceptional/early-completion labels are deliberately not accepted.
+- The selected completed appearance is the last entry in the validated, bounded
+  play list, not just the last scoring transition.
+- Its bottom-half inning equals the final linescore inning and is at or beyond
+  the explicitly supplied `scheduledInnings`. There is no nine-inning default;
+  scheduled seven-inning games are supported when the field establishes that length.
+- A validated go-ahead transition changes a tied or trailing home score into a
+  home lead. Its post-appearance scores match both the appearance and final scoreboard.
+- Final linescore state is `Bottom` or `End`, and final outs are below three and
+  match the selected appearance's outs. A supplied top-half flag must be false.
+
+The normalized context is checked again against the appearance and transition at
+the tool-response boundary. Missing or contradictory final-game evidence preserves
+the earlier, more limited description instead of guessing a winner. The existing
+scoring-transition cap also applies: no available transition means no walk-off claim.
+
+**Win evidence is separate from hit attribution.** “Walk-off single” (or another
+hit) additionally requires verified scoring attribution, matching run/RBI counts,
+and every scoring runner credited to that hit. If an error, wild pitch, or other
+cause supplies the winning run, the description instead says the home side won on
+a walk-off during the appearance and retains the separate recorded outcome and
+available scoring causes. This does not implement retrospective “game-winning hit”
+labels for earlier go-ahead plays that stood up through later innings.
+
+Implementation: [app/services/appearance_walk_off.py](app/services/appearance_walk_off.py).
+Cache hits retain their original finality evidence; confirmation or corrections
+take effect on refresh, not by relabeling a cached live snapshot. No new upstream
+or model requests are introduced. The user-provided appearance response did not
+contain all these final-game fields, so the reported deployed example still needs
+retesting after deployment; the full feed was not fetched during implementation.
 
 ## Why an appearance, not an arbitrary play?
 
@@ -278,3 +329,12 @@ cover both batting sides, all four impact labels, solo/multi-run homers, mixed o
 missing attribution, inconsistent histories, transition caps, malformed tool
 transitions, scoreless tied-score appearances, and cached/refreshed corrections.
 Diagnostics and whitespace checks were clean. No live provider requests were made.
+
+After the walk-off extension, **791 targeted offline tests passed**, with 289
+existing datetime deprecation warnings. The 55 new cases in
+[tests/test_walk_off_offline.py](tests/test_walk_off_offline.py) cover regular/extra
+and scheduled seven-inning endings, strict final metadata, nonfinal and exceptional
+statuses, later plays, top-half wins, final ties, lead extensions, single-versus-error
+attribution, home-run sizing, inconsistent tool evidence, and cache refresh before
+final confirmation. Diagnostics and whitespace checks were clean. These are
+synthetic fixtures, not live-feed or live-classifier certification.

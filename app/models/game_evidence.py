@@ -58,6 +58,22 @@ class InningAppearance(BaseModel):
     scoring_runners: list[ScoringRunner] = Field(default_factory=list, max_length=20)
 
 
+class WalkOffEvidence(BaseModel):
+    """Final-game context checked against the selected go-ahead transition."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    game_state: Literal["Final"]
+    detailed_state: Literal["Final"]
+    last_at_bat_index: int = Field(ge=0)
+    scheduled_innings: int = Field(ge=1, le=99)
+    final_inning: int = Field(ge=1, le=99)
+    final_inning_state: Literal["Bottom", "End"]
+    final_outs: int = Field(ge=0, le=2)
+    away_score: int = Field(ge=0)
+    home_score: int = Field(ge=0)
+
+
 class SelectedAppearance(BaseModel):
     """One exact feed entry, not an inferred pitch sequence or out mechanism."""
 
@@ -73,6 +89,7 @@ class SelectedAppearance(BaseModel):
     event_type: str | None = Field(default=None, max_length=60)
     appearance: InningAppearance | None = None
     score_impact: "ScoringTransition | None" = None
+    walk_off: WalkOffEvidence | None = None
 
 
 class InningRecap(BaseModel):
