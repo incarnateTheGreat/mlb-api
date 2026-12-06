@@ -18,6 +18,7 @@ from app.services import tools
 from app.services.appearance_evidence import build_selected_appearance, render_selected_appearance
 from app.services.copilot_service import get_copilot_service
 from app.services.inning_recap import OUTCOMES
+from app.services.appearance_rendering import OUTCOME_VERBS
 from tests.test_copilot_service import offline_service, provider_message
 from tests.test_inning_recap_offline import GAME, NOW, feed
 from tests.test_inning_scoring_offline import runner, scoring_feed
@@ -59,7 +60,7 @@ def test_allowlisted_recorded_outcomes_only(event):
     text = render_selected_appearance(evidence)
     assert evidence.event_type == event
     assert evidence.appearance.outcome == OUTCOMES[event]
-    assert f"the feed records {OUTCOMES[event]}" in text
+    assert OUTCOME_VERBS.get(event, f"the feed records {OUTCOMES[event]}") in text
     assert "Do not render" not in text
     assert "tagged out" not in text
     assert "struck out swinging" not in text
@@ -87,9 +88,9 @@ def test_scoring_and_rbi_are_separate_verified_facts():
     text = render_selected_appearance(evidence)
     assert evidence.appearance.runs_scored == 2
     assert evidence.appearance.credited_rbi == 1
-    assert "RBI credited to the batter: 1" in text
-    assert "Other Runner scored on error; RBI credit: no" in text
-    assert "Coby Mayo scored on triple; RBI credit: yes" in text
+    assert "credited with 1 RBI" in text
+    assert "Other Runner scored on an error, without RBI credit" in text
+    assert "Coby Mayo scored on a triple, with RBI credit" in text
 
 
 def test_single_with_two_verified_rbi():
@@ -102,8 +103,8 @@ def test_single_with_two_verified_rbi():
     data["liveData"]["linescore"]["teams"]["home"]["runs"] = 4
     data["liveData"]["linescore"]["innings"][0]["home"]["runs"] = 3
     text = render_selected_appearance(build(data))
-    assert "the feed records single" in text
-    assert "RBI credited to the batter: 2" in text
+    assert "singled" in text
+    assert "credited with 2 RBI" in text
 
 
 def test_zero_credit_is_not_missing_credit():
@@ -112,8 +113,8 @@ def test_zero_credit_is_not_missing_credit():
     play["result"]["rbi"] = 0
     play["runners"] = [runner(event="wild_pitch", credit=False)]
     text = render_selected_appearance(build(data))
-    assert "RBI credited to the batter: 0" in text
-    assert "scored on wild pitch; RBI credit: no" in text
+    assert "credited with 0 RBI" in text
+    assert "scored on a wild pitch, without RBI credit" in text
 
 
 def test_unsafe_text_is_excluded_and_provenance_retained():
@@ -148,7 +149,7 @@ def test_unverified_scoring_never_invents_rbi(mutation):
     evidence = build(data)
     assert evidence.state == "completed"  # The recorded triple remains usable.
     assert evidence.appearance.credited_rbi is None
-    assert "RBI credited to the batter:" not in render_selected_appearance(evidence)
+    assert "credited with" not in render_selected_appearance(evidence)
 
 
 @pytest.mark.parametrize("mutation", ["missing", "duplicate", "gap", "cap", "unknown", "malformed",

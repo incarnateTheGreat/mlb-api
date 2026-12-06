@@ -12,7 +12,7 @@ Send `POST /analysis/copilot/query` with the existing CSRF protection:
 {
   "query": "Describe this plate appearance",
   "mode": "auto",
-  "context": {"game_pk": 824833, "at_bat_index": 51}
+  "context": { "game_pk": 824833, "at_bat_index": 51 }
 }
 ```
 
@@ -52,6 +52,53 @@ Implementation: [appearance evidence](app/services/appearance_evidence.py),
 Frontend work remains: provide selection using the real appearance index, send it
 with the game ID, clear it when changing views, and display citations, fetch time,
 and partial/unavailable states. This backend workspace does not implement that UI.
+
+## Readable descriptions and score impact — December 6
+
+The same request now returns natural deterministic sentences rather than a
+technical row dump. IDs and timestamps remain in `appearance_evidence` and the
+citation instead of leading the answer. Clients should continue displaying fetch
+time so a cached snapshot is not mistaken for a live update.
+
+`appearance_evidence.score_impact` is an optional scoring transition containing
+the selected index, inning/half, before/after away and home scores, runs added,
+and `change`: `tying`, `go_ahead`, `lead_extended`, or `deficit_reduced`.
+It comes from the existing scoreboard-reconciled scoring history, not the final
+score alone or a model inference. The response boundary checks its identity,
+scores, run delta, and change classification against the selected appearance.
+
+For a synthetic fixture based on the reported Bregman appearance, the answer is:
+
+> Alex Bregman hit a two-run home run in the bottom of the ninth. During this
+> appearance, the home side tied the game at 2–2. The batter was credited with
+> 2 RBI. Alex Bregman and Pete Crow-Armstrong scored on the home run. [1]
+
+Safeguards and limits:
+
+- A solo/two-/three-/four-run home-run label requires verified scoring movements,
+  matching run/RBI counts, and every scoring runner credited to the home run.
+  A score delta alone cannot supply that label.
+- Score impact is a separate sentence about the appearance. A hit plus an error
+  can change the lead without every run being attributable to the hit. Mixed
+  scoring causes and non-RBI runs remain separate in the description.
+- Missing/contradictory score history omits impact while retaining a usable
+  recorded outcome. The existing scoring snapshot returns only its first 20
+  scoring transitions: targets beyond that cap have no impact label. A null
+  `score_impact` means unavailable or no scoring transition, not proof of no change.
+- Being tied after a scoreless appearance does not make that appearance a tying
+  event. A lead change does not establish a walk-off or the eventual winner.
+- The generic umpire warning is removed. Strikeouts retain their specific
+  retirement/pitch limitations; out outcomes retain an out-mechanism limitation;
+  unverified scoring attribution retains its own warning. A verified home run
+  does not get an unrelated out-mechanism warning.
+- The request body, citation contract, cache TTL, and policy gate are unchanged.
+  No additional model calls or retrieval are needed. General rule explanations
+  and pitch-specific details are still not implemented.
+
+Rendering templates live in
+[app/services/appearance_rendering.py](app/services/appearance_rendering.py).
+The fixture is constructed offline; it is not a downloaded full history of the
+reported game and does not independently verify its eventual result.
 
 ## Why an appearance, not an arbitrary play?
 
@@ -223,3 +270,11 @@ The targeted regression suite passed **703 tests**, with 265 existing datetime
 deprecation warnings. Editor diagnostics and `git diff --check` were clean. This
 was not a full-project or live-model evaluation. No live provider requests, model
 downloads, database migrations, or deployment were performed.
+
+After the readable-description extension, **736 targeted offline tests passed**,
+with 276 existing datetime deprecation warnings. The 33 new tests in
+[tests/test_appearance_narrative_offline.py](tests/test_appearance_narrative_offline.py)
+cover both batting sides, all four impact labels, solo/multi-run homers, mixed or
+missing attribution, inconsistent histories, transition caps, malformed tool
+transitions, scoreless tied-score appearances, and cached/refreshed corrections.
+Diagnostics and whitespace checks were clean. No live provider requests were made.

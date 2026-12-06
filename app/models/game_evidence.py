@@ -72,6 +72,7 @@ class SelectedAppearance(BaseModel):
     half: Literal["top", "bottom"] | None = None
     event_type: str | None = Field(default=None, max_length=60)
     appearance: InningAppearance | None = None
+    score_impact: "ScoringTransition | None" = None
 
 
 class InningRecap(BaseModel):

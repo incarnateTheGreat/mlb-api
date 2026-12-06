@@ -7,7 +7,25 @@ from app.models.analysis import Citation, ToolCall
 from app.models.game_evidence import AppearanceSelector, SelectedAppearance
 from app.services.appearance_evidence import render_selected_appearance
 from app.services.inning_recap import OUTCOMES
+from app.services.game_scoring import _transition
 from app.services.tools import ToolType
+
+
+def _impact_matches(evidence: SelectedAppearance) -> bool:
+    impact, item = evidence.score_impact, evidence.appearance
+    if impact is None:
+        return True
+    if item is None or (impact.at_bat_index, impact.inning, impact.half) != (
+        evidence.at_bat_index, evidence.inning, evidence.half,
+    ):
+        return False
+    if (impact.away_after, impact.home_after) != (item.away_score, item.home_score):
+        return False
+    if item.runs_scored is not None and item.runs_scored != impact.runs_added:
+        return False
+    expected = _transition(impact.at_bat_index, impact.inning, impact.half == "top",
+                           impact.away_after, impact.home_after, impact.away_before, impact.home_before)
+    return expected == impact
 
 
 def _matches(evidence: SelectedAppearance, selector: AppearanceSelector) -> bool:
@@ -15,11 +33,12 @@ def _matches(evidence: SelectedAppearance, selector: AppearanceSelector) -> bool
         return False
     item = evidence.appearance
     if evidence.state != "completed":
-        return item is None and evidence.event_type is None
+        return item is None and evidence.event_type is None and evidence.score_impact is None
     return bool(
         item is not None and item.complete and item.at_bat_index == selector.at_bat_index
         and evidence.inning is not None and evidence.half is not None
         and evidence.event_type in OUTCOMES and item.outcome == OUTCOMES[evidence.event_type]
+        and _impact_matches(evidence)
     )
 
 

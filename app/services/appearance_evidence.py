@@ -5,6 +5,7 @@ from datetime import datetime
 from app.models.game_evidence import AppearanceSelector, InningSelector, SelectedAppearance
 from app.services.game_scoring import _mapping, build_game_snapshot
 from app.services.inning_recap import OUTCOMES, _appearance, _ordered_plays, build_inning_recap
+from app.services.appearance_rendering import render_selected_appearance  # Re-export existing public entry point.
 
 
 def build_selected_appearance(feed: dict, selector: AppearanceSelector, fetched_at: datetime) -> SelectedAppearance:
@@ -42,30 +43,7 @@ def build_selected_appearance(feed: dict, selector: AppearanceSelector, fetched_
     if recap.data_complete and not recap.truncated:
         item = next((row for row in recap.appearances if row.at_bat_index == selector.at_bat_index), item)
     evidence.appearance = item
+    if snapshot.timeline_issue in {None, "play_data_truncated"}:
+        evidence.score_impact = next((row for row in snapshot.transitions
+                                     if row.at_bat_index == selector.at_bat_index), None)
     return evidence
-
-
-def render_selected_appearance(evidence: SelectedAppearance) -> str:
-    header = (f"Game {evidence.game_id}, appearance {evidence.at_bat_index}. "
-              f"Feed fetched at {evidence.fetched_at.isoformat()}.")
-    if evidence.state != "completed" or evidence.appearance is None:
-        message = ("This plate appearance is still in progress; no completed outcome is established."
-                   if evidence.state == "in_progress" else
-                   "The feed does not establish a supported completed outcome for this exact selection.")
-        return f"{header}\n{message}"
-    item = evidence.appearance
-    lines = [header, f"{evidence.half.title()} of inning {evidence.inning}: "
-             f"the feed records {item.outcome} for {item.batter}."]
-    if item.runs_scored is not None:
-        lines.append(f"Runs scored during this appearance: {item.runs_scored}.")
-    if item.scoring_attribution == "verified":
-        lines.append(f"RBI credited to the batter: {item.credited_rbi}.")
-        lines.extend(f"{runner.runner} scored on {runner.event}; "
-                     f"RBI credit: {'yes' if runner.rbi_credit else 'no'}." for runner in item.scoring_runners)
-    elif item.runs_scored:
-        lines.append("Scoring attribution and RBI are unavailable; the score change alone does not establish their cause.")
-    if evidence.event_type in {"strikeout", "strikeout_double_play"}:
-        lines.append("This evidence does not establish whether the batter was retired or reached safely, "
-                     "or whether the third strike was swinging, called, or legally caught.")
-    lines.append("Recorded outcome only; specific out mechanisms and umpire reasoning are not established.")
-    return "\n".join(lines)

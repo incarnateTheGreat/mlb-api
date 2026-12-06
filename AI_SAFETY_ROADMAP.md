@@ -69,16 +69,20 @@ personal-machine retrieval experiment is deferred while application work continu
 ### December 6 — selected-appearance descriptions implemented
 
 - [x] Add strict game/index selection, an allowlisted short-cached tool, policy-gated
-  routing, typed evidence, and deterministic feed-cited descriptions through the
-  existing copilot endpoint. Include scoring/RBI details only when existing
-  reconciliation succeeds. See [SELECTED_PLAY_RULES.md](SELECTED_PLAY_RULES.md).
+      routing, typed evidence, and deterministic feed-cited descriptions through the
+      existing copilot endpoint. Include scoring/RBI details only when existing
+      reconciliation succeeds. See [SELECTED_PLAY_RULES.md](SELECTED_PLAY_RULES.md).
 - [x] Verify the description slice and existing regression suites offline:
-  **703 tests passed**; existing datetime deprecation warnings remain.
+      **703 tests passed**; existing datetime deprecation warnings remain.
+- [x] Add readable deterministic templates, validated before/after score impact,
+      and outcome-specific caveats. Home-run sizing requires reconciled attribution,
+      not just score changes. **736 targeted offline tests passed**; no additional
+      synthesis calls. IDs/fetch timestamps remain in the structured evidence.
 - [ ] Add frontend selection and approved-staging checks of real feed compatibility
-  and classifier routing. No live provider calls were made during implementation.
+      and classifier routing. No live provider calls were made during implementation.
 - [ ] Add specific pitch/out-mechanism details only after structured evidence is
-  verified; add separate reviewed general-rule passages later. Neither is
-  implied by the completed recorded-outcome description slice.
+      verified; add separate reviewed general-rule passages later. Neither is
+      implied by the completed recorded-outcome description slice.
 
 ### Agreed order
 
