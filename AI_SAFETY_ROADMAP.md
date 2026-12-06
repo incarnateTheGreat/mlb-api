@@ -10,24 +10,48 @@ the offline eval tooling, then improve corpus quality/coverage; live model runs 
 until an approved environment is available. pgvector remains deferred.
 
 - [x] Consolidate evaluation code under `eval/`, preserve legacy datasets, count failures,
-  and support single-case selection and offline inspection. See [eval/README.md](eval/README.md).
-  All **72 offline evaluator tests passed**; the 14-case dataset validates. This is
-  harness verification, not a successful live-model quality evaluation.
+      and support single-case selection and offline inspection. See [eval/README.md](eval/README.md).
+      All **72 offline evaluator tests passed**; the 14-case dataset validates. This is
+      harness verification, not a successful live-model quality evaluation.
 - [ ] Run actual model baselines and semantic review in an approved environment (deferred).
 - [x] Add half-inning narrative synthesis with backend-calculated totals and reconciled
-  scoring attribution. See [GAME_QUESTIONS.md](GAME_QUESTIONS.md). Deployment prose
-  quality still needs confirmation; no claim of semantic entailment verification.
+      scoring attribution. See [GAME_QUESTIONS.md](GAME_QUESTIONS.md). Deployment prose
+      quality still needs confirmation; no claim of semantic entailment verification.
 - [x] Add source-backed OBP/SLG foundations to the existing statistics document, with
-  precise citations, exclusions, an illustrative example, and 13 retrieval regressions.
-  See [CORPUS_AUDIT.md](CORPUS_AUDIT.md).
+      precise citations, exclusions, an illustrative example, and 13 retrieval regressions.
+      See [CORPUS_AUDIT.md](CORPUS_AUDIT.md).
 - [ ] Continue corpus improvements: source-review lifecycle/provenance, remaining
-  statistics and interpretation coverage, then additional rule/competition topics.
-  Human factual and rights reviews remain open; source accessibility is not a license.
+      statistics and interpretation coverage, then additional rule/competition topics.
+      Human factual and rights reviews remain open; source accessibility is not a license.
+- [x] Inventory statistics references and add bounded wOBA, wRC+, OPS+, BABIP, and
+  WAR-provider coverage. See [CORPUS_SOURCE_INVENTORY.md](CORPUS_SOURCE_INVENTORY.md).
+- [x] Establish an offline expected-passage retrieval baseline: **17/20 supported
+  questions retrieved at top four**, with known misses and four unsupported probes.
+  See [eval/RETRIEVAL_BASELINE.md](eval/RETRIEVAL_BASELINE.md). This is development
+  evidence, not held-out model-quality validation.
+- [ ] Compare local semantic and hybrid retrieval after environment/model/download
+  approval; preserve the lexical baseline and add human-written held-out questions.
+  Decide on pgvector from measured benefits or operational needs, not corpus size.
 
 No live provider calls, database changes, or paid evaluation infrastructure were added
 in this checkpoint. Existing safeguards and retrieval thresholds remain unchanged.
 
 ## Goals and agreed order
+
+### December 5 — personal-machine retrieval experiment prepared
+
+- [x] Prepare optional exact semantic and hybrid RRF comparison, preserving the
+  current lexical baseline and adding a threshold-free lexical control. See
+  [eval/LOCAL_RETRIEVAL.md](eval/LOCAL_RETRIEVAL.md).
+- [x] Validate inspection, approval gates, local snapshot loading controls, rank
+  metrics, and failure accounting with synthetic vectors. **589 targeted offline
+  tests passed**; no model packages or weights were installed or executed here.
+- [ ] On the approved **personal machine only**, review the candidate model license
+  and immutable revision, install optional dependencies, download, and run. Real
+  model integration remains unverified; human-written held-out questions and review
+  are still required before tuning/generalization claims. No pgvector change yet.
+
+### Agreed order
 
 1. Protect the backend and prefer abstention over unsupported answers.
 2. Audit and improve the existing eight corpus documents before adding volume.

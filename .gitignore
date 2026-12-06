@@ -25,6 +25,7 @@ venv/
 ENV/
 env/
 .venv/
+.venv-retrieval/
 
 # IDE
 .idea/
@@ -42,6 +43,8 @@ env/
 .pytest_cache/
 # Generated evaluation reports contain model output; curate before sharing.
 eval/results/
+# Local embedding weights/cache are personal-machine artifacts, never source data.
+eval/models/
 .coverage
 htmlcov/
 .tox/

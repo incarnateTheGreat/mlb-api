@@ -132,6 +132,16 @@ available for deliberate migration into meaningful cases. See [legacy/README.md]
 
 ## Current coverage and boundaries
 
+For the separate, provider-free **passage retrieval** baseline, see
+[RETRIEVAL_BASELINE.md](RETRIEVAL_BASELINE.md). It records expected-passage ranks
+on statistics questions, including known misses; it does not generate answers or
+change the 14-case real-model suite described below.
+
+The optional semantic/hybrid experiment is prepared for **personal-machine-only**
+execution. See [LOCAL_RETRIEVAL.md](LOCAL_RETRIEVAL.md). Its inspection and synthetic
+tests are safe without model dependencies; real downloads/execution were not run
+on this company laptop and are never automatic in CI.
+
 The version-2 suite has **14 cases and 8 synthetic tool snapshots**:
 
 - Six inning cases: five-run rally, non-RBI run, unknown attribution, live half,

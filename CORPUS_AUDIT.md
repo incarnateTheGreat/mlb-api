@@ -102,6 +102,37 @@ illustrative label in one passage. **207 focused tests passed** across corpus qu
 the evaluation harness, and player comparisons, with unchanged retrieval defaults.
 These tests verify passage retrieval and application behavior, not real-model prose.
 
+## December 4 statistics expansion and retrieval baseline
+
+See [CORPUS_SOURCE_INVENTORY.md](CORPUS_SOURCE_INVENTORY.md) for the bounded source
+inventory, references inspected, pending reviews, and research-only candidates.
+Added original factual summaries for wOBA, its season-dependent calculation scope,
+wRC+, OPS+, BABIP, and BABIP interpretation. WAR provider differences now have
+their own passage, including fWAR/bWAR/rWAR aliases; the general WAR definition
+remains separate. FIP's existing summary is retained. No seasonal coefficients,
+live leaderboards, copied article bodies, or universal quality bands were added.
+
+Seven section citation mappings were added under the existing statistics topic;
+all eight document/topic IDs remain unchanged. Statistics attribution now names
+MLB, rather than also naming SABR without a corresponding source reference.
+The initial fWAR/bWAR retrieval miss was fixed by separating provider methodology
+from the general WAR definition, not by changing the query or lowering thresholds.
+
+**59 corpus tests passed**, including nine new regressions. The separate 24-question
+development benchmark retrieved expected passages for **17 of 20 supported
+questions** (hit rate@4 **85%**, MRR@4 **0.7875**), with no query errors. Three of
+four unsupported questions retrieved related text; this is not evidence that the
+answer layer abstains correctly. Known misses remain visible. See
+[eval/RETRIEVAL_BASELINE.md](eval/RETRIEVAL_BASELINE.md) for methodology, results,
+and the unrun semantic/hybrid comparison. Human factual/rights review is still
+pending. No embedding downloads, provider calls, or database changes were made.
+
+Final targeted offline validation: **550 tests passed**, with 243 existing
+`datetime.utcnow()` deprecation warnings. This includes 15 retrieval-evaluator
+tests, 59 corpus tests, and the existing evaluation, game-evidence, safety,
+provider-fake, and endpoint suites. `git diff --check` passed. Unrelated existing
+ingestion-file diagnostics remain; this is not a full-project or live-model run.
+
 ## Still pending before completing this milestone
 
 - Human factual review of all rewritten prose, including the verified primary-rulebook

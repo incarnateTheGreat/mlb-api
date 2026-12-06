@@ -115,6 +115,48 @@ def test_fip_citation_remains_specific_after_statistics_expansion(rag):
     assert any("FIP:" in hit.section and hit.url.endswith("fielding-independent-pitching") for hit in hits)
 
 
+@pytest.mark.parametrize("query,section,phrase,url_suffix", [
+    ("What is weighted on-base average wOBA?", "wOBA: weighted on-base average",
+     "average contribution to scoring runs", "weighted-on-base-average"),
+    ("Are intentional walks included in the wOBA calculation?", "wOBA calculation: season-specific weights",
+     "excluded from both numerator and denominator", "weighted-on-base-average"),
+    ("Do wOBA weights change by season?", "wOBA calculation: season-specific weights",
+     "do not reuse one year's weights", "weighted-on-base-average"),
+    ("What does a wRC+ of 120 mean?", "wRC+: weighted runs created plus",
+     "20 percent above average", "weighted-runs-created-plus"),
+    ("Does OPS+ adjust for league and ballpark context?", "OPS+: adjusted on-base plus slugging",
+     "100 representing league average", "on-base-plus-slugging-plus"),
+    ("Do home runs count in BABIP?", "BABIP: batting average on balls in play",
+     "excluding home runs", "babip"),
+    ("Does a high BABIP prove a hitter was lucky?", "BABIP interpretation: skill and small samples",
+     "does not prove", "babip"),
+    ("How do fWAR and bWAR differ?", "WAR provider variants: fWAR and bWAR",
+     "fWAR identifies FanGraphs", "wins-above-replacement"),
+])
+def test_advanced_statistics_retrieve_specific_support(rag, query, section, phrase, url_suffix):
+    hits = rag.retrieve(query)
+    assert any(hit.section.split(" > ")[-1] == section and phrase in hit.text
+               and hit.url.endswith(url_suffix) for hit in hits), [
+        (hit.section, round(hit.score, 3)) for hit in hits
+    ]
+
+
+def test_statistics_sections_have_explicit_citations_and_intact_caveats(rag):
+    rag.ensure_ingested()
+    chunks = [chunk for chunk in rag._chunks if chunk.source_id == "stats_sabermetrics"]
+    for chunk in chunks:
+        assert chunk.section.split(" > ")[-1] in APPROVED_SOURCES["stats_sabermetrics"]["section_urls"]
+    calculation = [chunk for chunk in chunks if "wOBA calculation:" in chunk.section]
+    assert len(calculation) == 1
+    assert "AB + unintentional BB + SF + HBP" in calculation[0].text
+    assert "season-specific" in calculation[0].text
+    assert "no current-season coefficients" in calculation[0].text
+    babip = [chunk for chunk in chunks if "BABIP: batting average" in chunk.section]
+    assert len(babip) == 1
+    assert "Illustrative example, not a real player's statistics" in babip[0].text
+    assert "3 / 12 = .250" in babip[0].text
+
+
 def test_unverified_leaderboard_numbers_are_not_evidence(rag):
     text = (rag.corpus_dir / "history_records_achievements.md").read_text()
     assert "does not supply a complete current leaderboard" in text
