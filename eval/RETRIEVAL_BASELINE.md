@@ -53,12 +53,12 @@ cached hits do not distort the timings. Timings are local observations, not SLOs
 
 ## Observed lexical result
 
-| Category | Expected passage found | Hit rate@4 | MRR@4 |
-| --- | ---: | ---: | ---: |
-| Direct terminology | 5 / 6 | 83.3% | 0.8333 |
-| Distinctions / misleading premises | 8 / 8 | 100% | 0.9375 |
-| Paraphrases | 4 / 6 | 66.7% | 0.5417 |
-| **Supported total** | **17 / 20** | **85%** | **0.7875** |
+| Category                           | Expected passage found | Hit rate@4 |      MRR@4 |
+| ---------------------------------- | ---------------------: | ---------: | ---------: |
+| Direct terminology                 |                  5 / 6 |      83.3% |     0.8333 |
+| Distinctions / misleading premises |                  8 / 8 |       100% |     0.9375 |
+| Paraphrases                        |                  4 / 6 |      66.7% |     0.5417 |
+| **Supported total**                |            **17 / 20** |    **85%** | **0.7875** |
 
 No query errors occurred. Misses are preserved, not marked as passing tests:
 

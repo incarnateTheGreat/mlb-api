@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import time
+from copy import deepcopy
 from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any, Optional
@@ -19,6 +20,7 @@ from app.services.game_scoring import build_game_snapshot
 from app.services.inning_recap import build_inning_recap
 from app.services.player_comparison import compare_seasons, normalize_hitting_season
 from app.services.mlb_client import get_mlb_client
+from app.services.tool_failures import ERROR_CODES, tool_failure
 
 
 class ToolType(str, Enum):
@@ -121,16 +123,9 @@ class GetGameSummaryTool(Tool):
             }
             return result
         
-        except ToolError as e:
-            return {
-                "success": False,
-                "error": str(e),
-                "latency_ms": int((time.time() - start_time) * 1000),
-            }
         except Exception as e:
             return {
-                "success": False,
-                "error": f"Unexpected error: {str(e)}",
+                **tool_failure(e),
                 "latency_ms": int((time.time() - start_time) * 1000),
             }
 
@@ -150,9 +145,9 @@ class GetGameScoringTool(Tool):
             )
             snapshot = build_game_snapshot(feed, game_pk, datetime.now(timezone.utc))
             return {"success": True, "data": snapshot.model_dump(mode="json")}
-        except Exception:
+        except Exception as exc:
             # Never expose raw feed data or transport exception details.
-            return {"success": False, "error": "Game scoring evidence unavailable"}
+            return tool_failure(exc)
 
 
 class GetInningRecapTool(Tool):
@@ -167,8 +162,8 @@ class GetInningRecapTool(Tool):
             feed = await asyncio.wait_for(self.mlb_client.get_game_feed_raw(game_pk), timeout=self.timeout_seconds)
             recap = build_inning_recap(feed, selector, datetime.now(timezone.utc))
             return {"success": True, "data": recap.model_dump(mode="json")}
-        except Exception:
-            return {"success": False, "error": "Inning evidence unavailable"}
+        except Exception as exc:
+            return tool_failure(exc)
 
 
 class GetTeamScheduleTool(Tool):
@@ -250,16 +245,9 @@ class GetTeamScheduleTool(Tool):
             }
             return result
         
-        except ToolError as e:
-            return {
-                "success": False,
-                "error": str(e),
-                "latency_ms": int((time.time() - start_time) * 1000),
-            }
         except Exception as e:
             return {
-                "success": False,
-                "error": f"Unexpected error: {str(e)}",
+                **tool_failure(e),
                 "latency_ms": int((time.time() - start_time) * 1000),
             }
 
@@ -330,16 +318,9 @@ class GetPlayerStatSplitTool(Tool):
             }
             return result
         
-        except ToolError as e:
-            return {
-                "success": False,
-                "error": str(e),
-                "latency_ms": int((time.time() - start_time) * 1000),
-            }
         except Exception as e:
             return {
-                "success": False,
-                "error": f"Unexpected error: {str(e)}",
+                **tool_failure(e),
                 "latency_ms": int((time.time() - start_time) * 1000),
             }
 
@@ -465,44 +446,23 @@ class ToolRegistry:
         failures: list[str] = []
         
         for attempt in range(1, attempts_total + 1):
-            try:
-                result = await tool.execute(**kwargs)
-                
-                # Wrap result to track retry metadata
-                if not result.get("cached"):
-                    result["retry_attempt"] = attempt
-                    result["retry_failures"] = failures
-                
-                return result
-            
-            except Exception as exc:
-                # Log failure and decide whether to retry
-                error_msg = f"attempt {attempt}: {exc.__class__.__name__}: {str(exc)}"
-                failures.append(error_msg)
-                
-                # Distinguish transient vs permanent errors
-                is_transient = self._is_transient_error(exc)
-                if not is_transient:
-                    # Permanent error: return immediately without retry
-                    return {
-                        "success": False,
-                        "error": f"Permanent error: {str(exc)}",
-                        "retry_attempt": attempt,
-                        "retry_failures": failures,
-                    }
-                
-                if attempt == attempts_total:
-                    # Out of retries
-                    return {
-                        "success": False,
-                        "error": "Tool execution failed after retries",
-                        "retry_attempt": attempt,
-                        "retry_failures": failures,
-                    }
-                
-                # Wait with exponential backoff before next retry
-                backoff_ms = self._bounded_backoff_ms(attempt)
-                await asyncio.sleep(backoff_ms / 1000.0)
+            result = await self._execute_attempt(tool, kwargs)
+            if result.get("success") is True:
+                return {**result, "retry_attempt": attempt, "retry_failures": list(failures)}
+
+            code = result.get("error_code")
+            code = code if isinstance(code, str) and code in ERROR_CODES else "tool_failed"
+            failures.append(f"attempt {attempt}: {code}")
+            # Never propagate arbitrary error text or failed payload data.
+            failed = {"success": False, "error": "Tool evidence unavailable",
+                      "error_code": code, "retry_attempt": attempt,
+                      "retry_failures": list(failures)}
+            if result.get("retryable") is not True or attempt == attempts_total:
+                return failed
+            delay = result.get("retry_after_seconds", 0)
+            if type(delay) not in {int, float} or not 0 <= delay <= 5:
+                return failed
+            await asyncio.sleep(max(self._bounded_backoff_ms(attempt) / 1000.0, delay))
         
         # Fallback (should not reach here)
         return {
@@ -511,52 +471,26 @@ class ToolRegistry:
             "retry_failures": failures,
         }
 
+    @staticmethod
+    async def _execute_attempt(tool: Tool, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Normalize one attempt without swallowing cancellation or partial evidence."""
+        try:
+            # Tools bound upstream requests individually. An equal outer timeout
+            # could discard one-sided season evidence during timeout handling.
+            result = await tool.execute(**kwargs)
+        except Exception as exc:
+            return tool_failure(exc)
+        if not isinstance(result, dict):
+            return tool_failure(TypeError())
+        return result
+
     def _is_transient_error(self, exc: Exception) -> bool:
-        """
-        Determine if an error is transient (retry-worthy) vs permanent.
-        
-        Transient errors: timeout, connection reset, service unavailable
-        Permanent errors: validation, not found, invalid argument
-        """
-        error_msg = str(exc).lower()
-        
-        # Transient patterns
-        transient_patterns = {
-            "timeout",
-            "connection reset",
-            "connection refused",
-            "temporarily unavailable",
-            "too many requests",
-            "service unavailable",
-            "gateway timeout",
-            "bad gateway",
-            "request timeout",
-        }
-        
-        # Permanent patterns (skip retries)
-        permanent_patterns = {
-            "not found",
-            "invalid",
-            "validation",
-            "bad request",
-            "unauthorized",
-            "forbidden",
-        }
-        
-        # Check patterns
-        if any(p in error_msg for p in transient_patterns):
-            return True
-        if any(p in error_msg for p in permanent_patterns):
-            return False
-        
-        # Default: treat as transient (err on side of retry)
-        return True
+        """Compatibility helper; classify types/status codes, never message text."""
+        return tool_failure(exc)["retryable"]
     
     def _bounded_backoff_ms(self, attempt: int) -> int:
         """
-        Return exponential backoff with jitter, bounded by retry backoff setting.
-        
-        Grows as: backoff_ms * (2 ^ (attempt - 1)) with random jitter
+        Return deterministic exponential backoff, capped at five seconds.
         """
         base_backoff_ms = self.tool_retry_backoff_ms
         exponential_ms = base_backoff_ms * (2 ** (attempt - 1))
@@ -583,7 +517,7 @@ class ToolRegistry:
             ToolType.GET_GAME_SCORING.value, ToolType.GET_INNING_RECAP.value,
         } else self.cache
         if cache_key in cache:
-            cached_result = dict(cache[cache_key])
+            cached_result = deepcopy(cache[cache_key])
             cached_result["cached"] = True
             cached_result["latency_ms"] = 0  # Cached hits are instant
             return cached_result
@@ -596,7 +530,7 @@ class ToolRegistry:
         if result.get("success") and (
             tool_name != ToolType.COMPARE_HITTING_SEASONS.value or result.get("data", {}).get("complete") is True
         ):
-            cache[cache_key] = dict(result)
+            cache[cache_key] = deepcopy(result)
         
         return result
 

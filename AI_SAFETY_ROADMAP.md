@@ -24,14 +24,14 @@ until an approved environment is available. pgvector remains deferred.
       statistics and interpretation coverage, then additional rule/competition topics.
       Human factual and rights reviews remain open; source accessibility is not a license.
 - [x] Inventory statistics references and add bounded wOBA, wRC+, OPS+, BABIP, and
-  WAR-provider coverage. See [CORPUS_SOURCE_INVENTORY.md](CORPUS_SOURCE_INVENTORY.md).
+      WAR-provider coverage. See [CORPUS_SOURCE_INVENTORY.md](CORPUS_SOURCE_INVENTORY.md).
 - [x] Establish an offline expected-passage retrieval baseline: **17/20 supported
-  questions retrieved at top four**, with known misses and four unsupported probes.
-  See [eval/RETRIEVAL_BASELINE.md](eval/RETRIEVAL_BASELINE.md). This is development
-  evidence, not held-out model-quality validation.
+      questions retrieved at top four**, with known misses and four unsupported probes.
+      See [eval/RETRIEVAL_BASELINE.md](eval/RETRIEVAL_BASELINE.md). This is development
+      evidence, not held-out model-quality validation.
 - [ ] Compare local semantic and hybrid retrieval after environment/model/download
-  approval; preserve the lexical baseline and add human-written held-out questions.
-  Decide on pgvector from measured benefits or operational needs, not corpus size.
+      approval; preserve the lexical baseline and add human-written held-out questions.
+      Decide on pgvector from measured benefits or operational needs, not corpus size.
 
 No live provider calls, database changes, or paid evaluation infrastructure were added
 in this checkpoint. Existing safeguards and retrieval thresholds remain unchanged.
@@ -41,15 +41,30 @@ in this checkpoint. Existing safeguards and retrieval thresholds remain unchange
 ### December 5 — personal-machine retrieval experiment prepared
 
 - [x] Prepare optional exact semantic and hybrid RRF comparison, preserving the
-  current lexical baseline and adding a threshold-free lexical control. See
-  [eval/LOCAL_RETRIEVAL.md](eval/LOCAL_RETRIEVAL.md).
+      current lexical baseline and adding a threshold-free lexical control. See
+      [eval/LOCAL_RETRIEVAL.md](eval/LOCAL_RETRIEVAL.md).
 - [x] Validate inspection, approval gates, local snapshot loading controls, rank
-  metrics, and failure accounting with synthetic vectors. **589 targeted offline
-  tests passed**; no model packages or weights were installed or executed here.
+      metrics, and failure accounting with synthetic vectors. **589 targeted offline
+      tests passed**; no model packages or weights were installed or executed here.
 - [ ] On the approved **personal machine only**, review the candidate model license
-  and immutable revision, install optional dependencies, download, and run. Real
-  model integration remains unverified; human-written held-out questions and review
-  are still required before tuning/generalization claims. No pgvector change yet.
+      and immutable revision, install optional dependencies, download, and run. Real
+      model integration remains unverified; human-written held-out questions and review
+      are still required before tuning/generalization claims. No pgvector change yet.
+
+### December 5 — reliability cleanup and selected-appearance investigation
+
+Evaluation tooling and the focused corpus improvements are applied; the prepared
+personal-machine retrieval experiment is deferred while application work continues.
+
+- [x] Fix returned-failure retries, sanitize upstream errors, and isolate nested
+      cached evidence from callers. **627 targeted offline tests passed**, including
+      38 reliability tests. See [TOOL_RELIABILITY.md](TOOL_RELIABILITY.md) for scope
+      and remaining work; no live-provider readiness claim.
+- [x] Inspect selected-appearance evidence and document a narrow fact/general-rule
+      design. See [SELECTED_PLAY_RULES.md](SELECTED_PLAY_RULES.md).
+- [ ] Implement that selected-appearance slice with explicit identity, relevant
+      passage citations, and missing-condition limits. No new rule-explanation
+      runtime behavior is enabled by the investigation.
 
 ### Agreed order
 

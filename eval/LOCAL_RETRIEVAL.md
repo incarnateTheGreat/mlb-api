@@ -115,12 +115,12 @@ environment dumps, raw exceptions, or model-directory paths. Review before shari
 
 The report contains four rows representing three search approaches plus a control:
 
-| Method | Purpose |
-| --- | --- |
-| `lexical` | Unchanged current behavior: term-frequency cosine, cutoff 0.18, top four |
-| `lexical_rank_only` | Same lexical vectors, cutoff removed; isolates cutoff effects |
-| `semantic` | Exact in-memory cosine over local embeddings; top four |
-| `hybrid` | Equal-weight reciprocal rank fusion of lexical and semantic candidates |
+| Method              | Purpose                                                                  |
+| ------------------- | ------------------------------------------------------------------------ |
+| `lexical`           | Unchanged current behavior: term-frequency cosine, cutoff 0.18, top four |
+| `lexical_rank_only` | Same lexical vectors, cutoff removed; isolates cutoff effects            |
+| `semantic`          | Exact in-memory cosine over local embeddings; top four                   |
+| `hybrid`            | Equal-weight reciprocal rank fusion of lexical and semantic candidates   |
 
 Hybrid takes up to 20 candidates from each list. Its lexical candidates retain the
 0.18 cutoff. Its semantic candidates have no cutoff by default. RRF adds
