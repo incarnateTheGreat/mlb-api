@@ -8,9 +8,32 @@ import asyncio
 from datetime import date
 from typing import Any, Optional
 
+from app.services.memory_cache import cached_game_schedule, cached_team_season_schedule
+
 
 class ScheduleMixin:
     """Mixin providing schedule-related API methods."""
+
+    @cached_game_schedule
+    async def get_preview_game_schedule(self, game_pk: int) -> dict[str, Any]:
+        """One game's schedule entry with teams, probable pitchers, and posted lineups."""
+        return await self._get(
+            "/schedule",
+            params={"gamePk": game_pk, "sportId": 1, "hydrate": "probablePitcher,lineups,team"},
+        )
+
+    @cached_team_season_schedule
+    async def get_team_season_schedule(self, team_id: int, season: int) -> dict[str, Any]:
+        """A club's regular and postseason games for one season, unhydrated."""
+        return await self._get(
+            "/schedule",
+            params={
+                "teamId": team_id,
+                "sportId": 1,
+                "season": season,
+                "gameType": "R,F,D,L,W,P",
+            },
+        )
     
     async def get_schedule(
         self,

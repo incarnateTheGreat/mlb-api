@@ -1,0 +1,153 @@
+"""AI content service and /games/{id}/summary run offline against a fake provider."""
+
+import os
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import anthropic
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.database import get_db
+from app.main import app
+from app.models.analysis import AIGenerationMetadata
+from app.models.game import GameBoxscore, GameSummary
+from app.routers import games
+from app.services import ai_service as ai_module
+from app.services.ai_service import AIService, get_ai_service
+from app.services.llm_gateway import LLMUnavailable
+from app.services.mlb_client import get_mlb_client
+from tests.test_copilot_service import provider_message
+
+SECRET = "provider-error-body-sentinel"
+
+
+def offline_ai_service(monkeypatch, **overrides) -> tuple[AIService, SimpleNamespace]:
+    with patch.dict(os.environ, {}, clear=True):
+        settings = Settings(
+            _env_file=None, database_url="postgresql://test:test@localhost/test",
+            anthropic_api_key="test", copilot_model_retries=0, **overrides,
+        )
+    monkeypatch.setattr(ai_module, "get_settings", lambda: settings)
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    client = SimpleNamespace(
+        messages=SimpleNamespace(create=AsyncMock(return_value=provider_message("Report text."))),
+        close=AsyncMock(),
+    )
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", MagicMock(return_value=client))
+    return AIService(), client
+
+
+@pytest.mark.asyncio
+async def test_generation_is_async_and_reports_real_token_split(monkeypatch):
+    service, client = offline_ai_service(monkeypatch)
+    client.messages.create.return_value = provider_message("Report text.", input_tokens=30, output_tokens=7)
+
+    report, metadata = await service.generate_scouting_report("A Player", 1, batting_stats={"avg": ".300"})
+
+    assert report == "Report text."
+    assert (metadata.tokens_input, metadata.tokens_output, metadata.tokens_used) == (30, 7, 37)
+    kwargs = client.messages.create.await_args.kwargs
+    assert kwargs["temperature"] == 0.7
+    assert "system" not in kwargs
+    client.close.assert_awaited_once()  # No transport outlives the call.
+    assert anthropic.AsyncAnthropic.call_args.kwargs["max_retries"] == 0
+
+
+@pytest.mark.asyncio
+async def test_provider_error_text_never_reaches_callers(monkeypatch):
+    service, client = offline_ai_service(monkeypatch)
+    response = httpx.Response(400, request=httpx.Request("POST", "https://example.invalid"))
+    client.messages.create.side_effect = anthropic.BadRequestError(SECRET, response=response, body={"e": SECRET})
+
+    with pytest.raises(LLMUnavailable) as error:
+        await service.generate_scouting_report("A Player", 1)
+
+    assert error.value.code == "generation_failed"
+    assert SECRET not in str(error.value)
+    client.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_truncated_output_is_rejected_instead_of_cached_empty(monkeypatch):
+    service, client = offline_ai_service(monkeypatch)
+    client.messages.create.return_value = provider_message('{"headline": "Cut', stop_reason="max_tokens")
+    with pytest.raises(LLMUnavailable, match="truncated_output"):
+        await service.generate_scouting_report("A Player", 1)
+
+
+@pytest.mark.asyncio
+async def test_unverified_tls_is_refused_before_client_construction(monkeypatch):
+    service, _ = offline_ai_service(monkeypatch, anthropic_ssl_verify=False)
+    with pytest.raises(LLMUnavailable, match="secure_transport_required"):
+        await service.generate_scouting_report("A Player", 1)
+    anthropic.AsyncAnthropic.assert_not_called()
+
+
+def _boxscore() -> GameBoxscore:
+    team = lambda i, n, a: {"team": {"id": i, "name": n, "abbreviation": a}, "runs": i, "hits": 5, "errors": 0}
+    return GameBoxscore(
+        game_id=1, game_date=datetime(2024, 6, 1),
+        status={"abstract_state": "Final", "detailed_state": "Final", "status_code": "F"},
+        home=team(2, "Home Club", "HOM"), away=team(1, "Away Club", "AWY"),
+    )
+
+
+@pytest.fixture
+def summary_api(monkeypatch):
+    boxscore = _boxscore()
+    summary = GameSummary(**boxscore.model_dump(exclude={"winning_pitcher", "losing_pitcher", "save_pitcher",
+                                                          "top_performers", "inning_scores"}),
+                          headline="Home Club wins", summary="Recap.")
+    ai = SimpleNamespace(generate_game_summary=AsyncMock(return_value=(summary, AIGenerationMetadata(
+        model="m", tokens_used=37, tokens_input=30, tokens_output=7, generation_time_ms=5, cached=False,
+    ))))
+    stored = {}
+
+    async def cached(db, game_id):
+        return stored.get(game_id)
+
+    async def store(db, game_id, data, ttl_seconds):
+        stored[game_id] = data
+        store.ttl = ttl_seconds
+
+    log = AsyncMock()
+    monkeypatch.setattr(games, "get_cached_game_summary", cached)
+    monkeypatch.setattr(games, "cache_game_summary", store)
+    monkeypatch.setattr(games, "CacheService", lambda db: SimpleNamespace(log_ai_generation=log))
+    monkeypatch.setattr(games, "_recent_regenerations", games.TTLCache(maxsize=8, ttl=60))
+
+    async def no_db():
+        yield None
+
+    app.dependency_overrides.update({
+        get_db: no_db,
+        get_mlb_client: lambda: SimpleNamespace(get_game_boxscore=AsyncMock(return_value=boxscore)),
+        get_ai_service: lambda: ai,
+    })
+    try:
+        yield TestClient(app), ai, store, log
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_final_summary_is_cached_long_with_real_tokens(summary_api):
+    client, ai, store, log = summary_api
+    assert client.get("/games/1/summary").json()["cached"] is False
+    assert client.get("/games/1/summary").json()["cached"] is True
+
+    ai.generate_game_summary.assert_awaited_once()
+    assert store.ttl == games.FINAL_SUMMARY_TTL_SECONDS
+    assert (log.await_args.kwargs["tokens_input"], log.await_args.kwargs["tokens_output"]) == (30, 7)
+
+
+def test_regenerate_is_honored_once_per_cooldown(summary_api):
+    client, ai, _, _ = summary_api
+    client.get("/games/1/summary")
+    assert client.get("/games/1/summary?regenerate=true").json()["cached"] is False
+    assert client.get("/games/1/summary?regenerate=true").json()["cached"] is True
+
+    assert ai.generate_game_summary.await_count == 2

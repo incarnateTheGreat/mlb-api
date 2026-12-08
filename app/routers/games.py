@@ -18,6 +18,7 @@ import asyncio
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from cachetools import TTLCache
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -28,10 +29,7 @@ from app.services.cache_service import (
     cache_game_summary,
     CacheService,
 )
-from app.services.memory_cache import (
-    get_cached_game_feed_bytes,
-    cache_game_feed_bytes,
-)
+from app.services.memory_cache import get_or_fetch_game_feed_bytes
 from app.models.game import (
     GameBoxscore,
     GameSummary,
@@ -57,6 +55,12 @@ ALL_STAR_CACHE_CONTROL = (
 _all_star_cache: AllStarGamesResponse | None = None
 _all_star_cache_expires_at: float = 0.0
 _all_star_cache_lock = asyncio.Lock()
+
+# A final game's recap never changes, so keep it as long as the database row allows.
+FINAL_SUMMARY_TTL_SECONDS = 60 * 60 * 24 * 30
+# `regenerate=true` is honored at most once per game per window (process-local; one worker).
+REGENERATE_COOLDOWN_SECONDS = 600
+_recent_regenerations: TTLCache = TTLCache(maxsize=1024, ttl=REGENERATE_COOLDOWN_SECONDS)
 
 
 def _format_all_star_result(game: dict) -> str:
@@ -224,23 +228,13 @@ async def get_game_feed(
     multi-MB payloads on every request (10x faster response times).
     """
     try:
-        # Check for pre-serialized cached bytes (fast path)
-        cached_bytes = get_cached_game_feed_bytes(game_id)
-        if cached_bytes is not None:
-            return Response(
-                content=cached_bytes,
-                media_type="application/json",
-                headers={"X-Cache": "HIT"},
-            )
-        
-        # Fetch from API, serialize once, and cache
-        data = await mlb_client.get_game_feed_raw(game_id)
-        json_bytes = cache_game_feed_bytes(game_id, data)
-        
+        json_bytes, was_cached = await get_or_fetch_game_feed_bytes(
+            game_id, lambda: mlb_client.get_game_feed_raw(game_id)
+        )
         return Response(
             content=json_bytes,
             media_type="application/json",
-            headers={"X-Cache": "MISS"},
+            headers={"X-Cache": "HIT" if was_cached else "MISS"},
         )
     except Exception as e:
         raise HTTPException(
@@ -290,7 +284,10 @@ async def get_game_boxscore(
 )
 async def get_game_summary(
     game_id: int,
-    regenerate: Annotated[bool, Query(description="Force regeneration even if cached")] = False,
+    regenerate: Annotated[bool, Query(
+        description="Force regeneration even if cached. Honored at most once per game every "
+                    f"{REGENERATE_COOLDOWN_SECONDS // 60} minutes; otherwise the cached summary is returned.",
+    )] = False,
     db: Annotated[AsyncSession, Depends(get_db)] = None,
     mlb_client: Annotated[MLBStatsClient, Depends(get_mlb_client)] = None,
     ai_service: Annotated[AIService, Depends(get_ai_service)] = None,
@@ -314,6 +311,12 @@ async def get_game_summary(
     return json({ summary });
     ```
     """
+    if regenerate:
+        if game_id in _recent_regenerations:
+            regenerate = False
+        else:
+            _recent_regenerations[game_id] = True
+
     # Check cache first (unless regenerate is requested)
     if not regenerate:
         cached = await get_cached_game_summary(db, game_id)
@@ -358,10 +361,10 @@ async def get_game_summary(
             detail=f"Failed to generate summary: {str(e)}",
         )
     
-    # Cache the result (1 hour TTL for completed games)
+    # Cache the result; only final games reach this point.
     try:
         summary_data = summary.model_dump(mode="json")
-        await cache_game_summary(db, game_id, summary_data, ttl_seconds=3600)
+        await cache_game_summary(db, game_id, summary_data, ttl_seconds=FINAL_SUMMARY_TTL_SECONDS)
     except Exception as e:
         # Log but don't fail the request if caching fails
         print(f"Failed to cache summary for game {game_id}: {e}")
@@ -373,8 +376,8 @@ async def get_game_summary(
             generation_type="game_summary",
             entity_id=str(game_id),
             model=metadata.model,
-            tokens_input=metadata.tokens_used // 2,  # Approximate split
-            tokens_output=metadata.tokens_used // 2,
+            tokens_input=metadata.tokens_input,
+            tokens_output=metadata.tokens_output,
             generation_time_ms=metadata.generation_time_ms,
             output=summary.summary[:500],  # Truncate for storage
         )

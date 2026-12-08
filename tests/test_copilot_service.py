@@ -66,7 +66,7 @@ def offline_service(monkeypatch, **settings_overrides):
     monkeypatch.setattr(copilot_service, "get_rag_service", lambda: rag)
     monkeypatch.setattr(copilot_service, "_slots", ExecutionSlots())
     monkeypatch.setattr(
-        copilot_service.anthropic, "AsyncAnthropic",
+        anthropic, "AsyncAnthropic",
         MagicMock(side_effect=AssertionError("Real provider construction is forbidden")),
     )
     # Block network transports, not Client.send: TestClient also uses send for in-process ASGI.

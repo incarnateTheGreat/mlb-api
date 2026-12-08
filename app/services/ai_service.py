@@ -7,76 +7,68 @@ consistent, parseable JSON output that matches our Pydantic models.
 """
 
 import json
+import logging
 import time
-from pathlib import Path
 from typing import Optional
-
-import anthropic
-import httpx
 
 from app.config import get_settings
 from app.constants import DEFAULT_ANTHROPIC_MODEL
 from app.models.game import GameBoxscore, GameSummary, TopPerformer
 from app.models.analysis import MatchupAnalysis, AIGenerationMetadata
+from app.services.copilot_diagnostics import exception_metadata
+from app.services.llm_gateway import Generation, LLMGateway, LLMUnavailable
+
+logger = logging.getLogger(__name__)
+
+# Long-form recaps need more time than the copilot's interactive budget.
+GENERATION_TIMEOUT_MS = 30000
 
 
 class AIService:
     """
     Service for AI-powered content generation using Claude.
     
-    This wraps the Anthropic client and provides domain-specific
-    methods for generating MLB-related content.
+    Every call goes through the async LLM gateway: verified TLS, bounded retries,
+    model fallback, and a client that is closed when the call finishes.
     """
     
     def __init__(self) -> None:
-        settings = get_settings()
-        verify_config: bool | str = settings.anthropic_ssl_verify
-        if settings.anthropic_ca_bundle_path:
-            verify_config = str(Path(settings.anthropic_ca_bundle_path).expanduser())
+        self.settings = get_settings()
+        self.model = self.settings.copilot_model or DEFAULT_ANTHROPIC_MODEL
 
-        # Build the Anthropic client lazily so route validation can fail fast
-        # without requiring SDK/runtime compatibility at import time.
-        self._verify_config = verify_config
-        self.model = settings.copilot_model or DEFAULT_ANTHROPIC_MODEL
-        self._api_key = settings.anthropic_api_key
-        self.client: Optional[anthropic.Anthropic] = None
-
-    def _build_anthropic_client(self) -> anthropic.Anthropic:
-        """Construct an Anthropic client compatible with httpx/httpx2 SDK variants."""
-
-        def _httpx_client() -> object:
-            return httpx.Client(timeout=30.0, verify=self._verify_config)
-
-        def _httpx2_client() -> object:
-            import httpx2  # type: ignore[import-not-found]
-
-            return httpx2.Client(timeout=30.0, verify=self._verify_config)
-
-        # Newer Anthropic SDKs require httpx2; older SDKs require httpx.
-        for factory in (_httpx2_client, _httpx_client):
-            try:
-                candidate = factory()
-            except Exception:
-                continue
-
-            try:
-                return anthropic.Anthropic(
-                    api_key=self._api_key,
-                    http_client=candidate,
+    async def _complete(self, prompt: str, max_tokens: int, temperature: float) -> Generation:
+        """Raise LLMUnavailable with a safe code; provider error text never reaches callers."""
+        diagnostics: dict = {}
+        try:
+            async with LLMGateway(self.settings, timeout_ms=GENERATION_TIMEOUT_MS) as llm:
+                generation = await llm.generate(
+                    prompt, system=None, max_tokens=max_tokens, temperature=temperature,
+                    models=[self.model, self.settings.copilot_fallback_model],
+                    retries=self.settings.copilot_model_retries,
+                    backoff_ms=self.settings.copilot_model_retry_backoff_ms,
+                    diagnostics=diagnostics,
                 )
-            except TypeError:
-                continue
+        except LLMUnavailable:
+            raise
+        except Exception as exc:
+            diagnostics.update(exception_metadata(exc))
+            logger.warning("AI generation failed diagnostics=%s", json.dumps(diagnostics, sort_keys=True))
+            raise LLMUnavailable("generation_failed") from None
+        if generation.truncated:
+            # Truncated JSON parses to empty fields that would otherwise be cached.
+            raise LLMUnavailable("truncated_output")
+        return generation
 
-        # Fallback to SDK defaults if explicit client injection is unsupported.
-        return anthropic.Anthropic(api_key=self._api_key)
-
-    def _get_client(self) -> anthropic.Anthropic:
-        """Build Anthropic client on first use so non-AI routes can initialize."""
-        if self.client is None:
-            if not self._api_key:
-                raise ValueError("ANTHROPIC_API_KEY is required to use AIService")
-            self.client = self._build_anthropic_client()
-        return self.client
+    @staticmethod
+    def _metadata(generation: Generation, start_time: float) -> AIGenerationMetadata:
+        return AIGenerationMetadata(
+            model=generation.model,
+            tokens_used=generation.total_tokens,
+            tokens_input=generation.input_tokens,
+            tokens_output=generation.output_tokens,
+            generation_time_ms=int((time.time() - start_time) * 1000),
+            cached=False,
+        )
     
     async def generate_game_summary(
         self,
@@ -107,23 +99,10 @@ Respond with a JSON object containing:
 
 IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
 
-        # Note: The Anthropic Python SDK's create() is synchronous, but we
-        # can wrap it for our async context. For true async, you'd use
-        # anthropic.AsyncAnthropic (similar to axios vs fetch patterns).
-        message = self._get_client().messages.create(
-            model=self.model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            messages=[
-                {"role": "user", "content": prompt}
-            ],
-        )
-        
-        generation_time_ms = int((time.time() - start_time) * 1000)
+        generation = await self._complete(prompt, max_tokens, temperature)
         
         # Parse the response
-        response_text = message.content[0].text
-        parsed = self._parse_json_response(response_text)
+        parsed = self._parse_json_response(generation.text)
         
         # Build the GameSummary
         player_of_game = None
@@ -149,14 +128,7 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
             cached=False,
         )
         
-        metadata = AIGenerationMetadata(
-            model=self.model,
-            tokens_used=message.usage.input_tokens + message.usage.output_tokens,
-            generation_time_ms=generation_time_ms,
-            cached=False,
-        )
-        
-        return summary, metadata
+        return summary, self._metadata(generation, start_time)
     
     async def generate_matchup_analysis(
         self,
@@ -216,16 +188,9 @@ Respond with a JSON object containing:
 
 IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
 
-        message = self._get_client().messages.create(
-            model=self.model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        generation = await self._complete(prompt, max_tokens, temperature)
         
-        generation_time_ms = int((time.time() - start_time) * 1000)
-        
-        parsed = self._parse_json_response(message.content[0].text)
+        parsed = self._parse_json_response(generation.text)
         
         # Extract historical stats if available
         hist = historical_matchup or {}
@@ -255,14 +220,7 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
             prediction=parsed.get("prediction", ""),
         )
         
-        metadata = AIGenerationMetadata(
-            model=self.model,
-            tokens_used=message.usage.input_tokens + message.usage.output_tokens,
-            generation_time_ms=generation_time_ms,
-            cached=False,
-        )
-        
-        return analysis, metadata
+        return analysis, self._metadata(generation, start_time)
     
     async def generate_scouting_report(
         self,
@@ -296,23 +254,9 @@ Write a 3-4 paragraph scouting report covering:
 
 Write in a professional scouting report style. Be specific and analytical."""
 
-        message = self._get_client().messages.create(
-            model=self.model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        generation = await self._complete(prompt, max_tokens, temperature)
         
-        generation_time_ms = int((time.time() - start_time) * 1000)
-        
-        metadata = AIGenerationMetadata(
-            model=self.model,
-            tokens_used=message.usage.input_tokens + message.usage.output_tokens,
-            generation_time_ms=generation_time_ms,
-            cached=False,
-        )
-        
-        return message.content[0].text, metadata
+        return generation.text, self._metadata(generation, start_time)
     
     def _format_boxscore_for_prompt(self, boxscore: GameBoxscore) -> str:
         """Format boxscore data into a readable prompt section."""

@@ -74,6 +74,8 @@ class AIGenerationMetadata(BaseModel):
     """Metadata about an AI generation response."""
     model: str = DEFAULT_ANTHROPIC_MODEL
     tokens_used: int
+    tokens_input: int = 0
+    tokens_output: int = 0
     generation_time_ms: int
     cached: bool
     cache_key: Optional[str] = None

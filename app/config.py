@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     # App settings
     debug: bool = False
     cache_ttl_seconds: int = 300  # 5 minutes default
+    # /health/cache is always available locally; on Railway only when enabled.
+    cache_stats_enabled: bool = False
     
     # Copilot settings (v1)
     copilot_enabled: bool = True
@@ -64,7 +66,6 @@ class Settings(BaseSettings):
     rag_top_k: int = 4
     rag_min_score: float = 0.18
     rag_chunk_size_chars: int = 700
-    rag_chunk_overlap_chars: int = 120
     rag_max_context_chars: int = Field(default=12000, gt=0)
     
     # Rate limiting (Milestone 4)

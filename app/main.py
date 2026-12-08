@@ -13,7 +13,7 @@ import asyncio
 import logging
 import sys
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
@@ -36,6 +36,7 @@ from app.routers import (
     teams,
 )
 from app.services import db_metrics, push_service
+from app.services.memory_cache import get_cache_stats
 from app.services.scoring_watcher import run_scoring_watcher
 
 logger = logging.getLogger(__name__)
@@ -206,6 +207,19 @@ async def health_check():
             "estimatedCuHours": round(usage.cu_hours, 3),
         },
     }
+
+
+@app.get("/health/cache", responses={404: {"description": "Cache stats disabled"}})
+async def cache_health():
+    """Per-cache size, limits, and hit/miss counters since startup.
+
+    Counts only: no cache keys or cached data. Always available locally; on
+    Railway only when CACHE_STATS_ENABLED is set.
+    """
+    settings = get_settings()
+    if settings.railway_environment is not None and not settings.cache_stats_enabled:
+        raise HTTPException(status_code=404, detail={"code": "cache_stats_disabled"})
+    return {"caches": get_cache_stats()}
 
 
 @app.get("/")

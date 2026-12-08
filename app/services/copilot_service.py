@@ -3,18 +3,12 @@
 import asyncio
 import json
 import logging
-import os
-import re
-import ssl
 import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal
 
-import anthropic
-import truststore
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import get_settings
@@ -31,7 +25,9 @@ from app.services.copilot_policy import (
     normalize_json_envelope,
 )
 from app.services.game_scoring import render_game_snapshot
+from app.services.grounding import ungrounded_reason
 from app.services.inning_answers import answer_inning_question
+from app.services.llm_gateway import LLMGateway, LLMUnavailable, message_text
 from app.services.appearance_answers import answer_appearance_question
 from app.services.player_comparison_answers import answer_player_comparison
 from app.services.rag_service import get_rag_service
@@ -100,10 +96,25 @@ class CopilotService:
         self.mock_llm_latency_ms = self.settings.copilot_mock_llm_latency_ms
         self.tool_registry = get_tool_registry()
         self.rag_service = get_rag_service()
-        self.client = None  # Construct only after request/quota checks; close after each query.
-        self._owns_client = False
-        self._transport = None
+        # Client is built only after request/quota checks and closed after each query.
+        self.llm = LLMGateway(self.settings)
         self.rate_limiter = get_rate_limiter()
+
+    @property
+    def client(self):
+        return self.llm.client
+
+    @client.setter
+    def client(self, value):
+        self.llm.client = value
+
+    @property
+    def _owns_client(self) -> bool:
+        return self.llm.owns_client
+
+    @_owns_client.setter
+    def _owns_client(self, value: bool):
+        self.llm.owns_client = value
 
     async def query(self, request: CopilotRequest, *, identity: str | None = None) -> CopilotResponse:
         """All callers, including scripts and trace, pass the same safety gates."""
@@ -125,47 +136,13 @@ class CopilotService:
                 await self._close_client()
 
     async def _close_client(self):
-        resource = self.client if self._owns_client else self._transport
-        if resource is None:
-            return  # Injected clients belong to their caller.
-        try:
-            # Cleanup has its own small bound, including on request cancellation.
-            async with asyncio.timeout(1):
-                if self._owns_client:
-                    await resource.close()
-                else:
-                    await resource.aclose()
-        except Exception as exc:
-            logger.warning("Copilot transport cleanup failed (%s)", type(exc).__name__)
-        finally:
-            self.client = None
-            self._transport = None
-            self._owns_client = False
+        await self.llm.close()
 
     def _get_client(self):
-        if self.client is None:
-            if not self.settings.anthropic_api_key:
-                raise CopilotUnavailable("provider_unavailable")
-            # Do not silently downgrade transport security for the copilot.
-            if not self.settings.anthropic_ssl_verify:
-                raise CopilotUnavailable("secure_transport_required")
-            ca_bundle = self.settings.anthropic_ca_bundle_path or os.environ.get("SSL_CERT_FILE")
-            verify = (
-                ssl.create_default_context(cafile=str(Path(ca_bundle).expanduser()))
-                if ca_bundle else truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            )
-            self._transport = anthropic.DefaultAsyncHttpxClient(
-                verify=verify, follow_redirects=False,
-                timeout=self.settings.copilot_model_timeout_ms / 1000,
-            )
-            self.client = anthropic.AsyncAnthropic(
-                api_key=self.settings.anthropic_api_key,
-                http_client=self._transport,
-                max_retries=0,  # Avoid multiplicative SDK + application retries.
-                timeout=self.settings.copilot_model_timeout_ms / 1000,
-            )
-            self._owns_client = True
-        return self.client
+        try:
+            return self.llm.get_client()
+        except LLMUnavailable as exc:
+            raise CopilotUnavailable(exc.code) from None
 
     async def _classify(
         self, request: CopilotRequest, *, request_id: str | None = None,
@@ -196,7 +173,7 @@ class CopilotService:
                 )
                 stage = "text_extraction"
                 diagnostics.update(message_metadata(message))
-                text = self._message_text(message)
+                text = message_text(message)
                 diagnostics.update(text_metadata(text))
                 stage = "usage_extraction"
                 tokens = message.usage.input_tokens + message.usage.output_tokens
@@ -554,55 +531,30 @@ class CopilotService:
         lookup = {e.id: e.content for e in evidence}
         for index, claim in enumerate(answer.claims):
             diagnostics["claim_index"] = index
-            if not claim.text.strip() or re.search(r"https?://|<[^>]+>", claim.text, re.IGNORECASE):
-                diagnostics["rejection_reason"] = "non_plain_text_claim"
-                raise ValueError("Claims must be plain text without links or markup")
             cited_text = " ".join(lookup[eid] for eid in claim.evidence_ids)
-            # Prevent novel numeric literals. This does NOT verify which statistic a number describes.
-            numeric_literals = r"(?<!\w)(?:\d+(?:\.\d+)?|\.\d+)(?!\w)"
-            available_numbers = set(re.findall(numeric_literals, cited_text))
-            if not set(re.findall(numeric_literals, claim.text)).issubset(available_numbers):
-                diagnostics["rejection_reason"] = "unsupported_numeric_literal"
-                raise ValueError("Unsupported numeric literal")
+            reason = ungrounded_reason(claim.text, cited_text)
+            if reason:
+                diagnostics["rejection_reason"] = reason
+                raise ValueError(reason)
 
     async def _generate(self, payload, max_tokens, response, *, diagnostics=None, system_prompt=SYNTHESIS_SYSTEM_PROMPT) -> str:
-        diagnostics = diagnostics if diagnostics is not None else {}
-        models = list(dict.fromkeys(filter(None, [self.model, self.settings.copilot_fallback_model])))
-        for model in models:
-            for attempt in range(max(1, self.model_retries + 1)):
-                diagnostics.update(model=safe_label(model), attempt=attempt + 1, stage="client_initialization")
-                try:
-                    client = self._get_client()
-                    diagnostics["stage"] = "provider_request"
-                    message = await client.messages.create(
-                        model=model, max_tokens=min(max_tokens, self.settings.copilot_max_tokens),
-                        system=system_prompt,
-                        messages=[{"role": "user", "content": payload}],
-                    )
-                    diagnostics["stage"] = "response_metadata"
-                    diagnostics.update(message_metadata(message))
-                    diagnostics["stage"] = "usage_extraction"
-                    response.model_info = ModelInfo(
-                        model_name=model, prompt_tokens=message.usage.input_tokens,
-                        completion_tokens=message.usage.output_tokens,
-                        total_tokens=message.usage.input_tokens + message.usage.output_tokens,
-                    )
-                    diagnostics["stage"] = "text_extraction"
-                    return self._message_text(message)
-                except (anthropic.APIConnectionError, anthropic.RateLimitError,
-                        anthropic.InternalServerError) as exc:
-                    diagnostics["last_provider_error"] = exception_metadata(exc)
-                    if attempt < self.model_retries:
-                        diagnostics["stage"] = "retry_backoff"
-                        await asyncio.sleep(min(5, self.model_retry_backoff_ms / 1000 * 2 ** attempt))
-        diagnostics["stage"] = "provider_exhausted"
-        raise CopilotUnavailable("provider_unavailable")
-
-    @staticmethod
-    def _message_text(message) -> str:
-        if getattr(message, "stop_reason", None) == "max_tokens":
+        try:
+            generation = await self.llm.generate(
+                payload, system=system_prompt,
+                max_tokens=min(max_tokens, self.settings.copilot_max_tokens),
+                models=[self.model, self.settings.copilot_fallback_model],
+                retries=self.model_retries, backoff_ms=self.model_retry_backoff_ms,
+                diagnostics=diagnostics,
+            )
+        except LLMUnavailable as exc:
+            raise CopilotUnavailable(exc.code) from None
+        response.model_info = ModelInfo(
+            model_name=generation.model, prompt_tokens=generation.input_tokens,
+            completion_tokens=generation.output_tokens, total_tokens=generation.total_tokens,
+        )
+        if generation.truncated:
             raise ValueError("Truncated provider output")
-        return "\n".join(block.text for block in message.content if getattr(block, "text", None))
+        return generation.text
 
     @staticmethod
     def _abstain(response):

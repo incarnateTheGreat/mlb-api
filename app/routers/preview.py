@@ -48,15 +48,7 @@ async def _lineup_from_recent_game(
     Lineups are not posted until a few hours before first pitch, so a preview
     requested earlier falls back to whoever started last time out.
     """
-    schedule = await mlb_client._get(
-        "/schedule",
-        params={
-            "teamId": team_id,
-            "sportId": 1,
-            "season": season,
-            "gameType": "R,F,D,L,W,P",
-        },
-    )
+    schedule = await mlb_client.get_team_season_schedule(team_id, season)
 
     finals = [
         game
@@ -67,9 +59,7 @@ async def _lineup_from_recent_game(
     if not finals:
         return []
 
-    boxscore = await mlb_client._get(
-        f"/game/{finals[-1]['gamePk']}/boxscore", params={}
-    )
+    boxscore = await mlb_client.get_final_boxscore_raw(finals[-1]["gamePk"])
 
     for side in ("home", "away"):
         team_box = boxscore.get("teams", {}).get(side, {})
@@ -305,15 +295,7 @@ async def _fetch_trivia(
     fewer line.
     """
     standings, series, away_leaders, home_leaders = await asyncio.gather(
-        mlb_client._get(
-            "/standings",
-            params={
-                "leagueId": "103,104",
-                "season": season,
-                "standingsTypes": "regularSeason",
-                "hydrate": "team(division)",
-            },
-        ),
+        mlb_client.get_league_standings(season),
         mlb_client.get_head_to_head_schedule(away_id, home_id, season),
         mlb_client.get_team_leaders(away_id, season),
         mlb_client.get_team_leaders(home_id, season),
@@ -351,14 +333,7 @@ async def get_game_preview(
     `lineups_posted` flag reports which source was used.
     """
     try:
-        schedule = await mlb_client._get(
-            "/schedule",
-            params={
-                "gamePk": game_id,
-                "sportId": 1,
-                "hydrate": "probablePitcher,lineups,team",
-            },
-        )
+        schedule = await mlb_client.get_preview_game_schedule(game_id)
         game = schedule["dates"][0]["games"][0]
     except (KeyError, IndexError):
         raise HTTPException(status_code=404, detail=f"Game {game_id} not found")

@@ -41,7 +41,7 @@ async def test_custom_ca_is_honored_without_weakening_tls(monkeypatch):
     context_factory = MagicMock(return_value=context)
     transport = SimpleNamespace(aclose=AsyncMock())
     transport_factory = MagicMock(return_value=transport)
-    monkeypatch.setattr("app.services.copilot_service.ssl.create_default_context", context_factory)
+    monkeypatch.setattr("app.services.llm_gateway.ssl.create_default_context", context_factory)
     monkeypatch.setattr(anthropic, "DefaultAsyncHttpxClient", transport_factory)
     provider = SimpleNamespace(close=AsyncMock())
     monkeypatch.setattr(anthropic, "AsyncAnthropic", MagicMock(return_value=provider))

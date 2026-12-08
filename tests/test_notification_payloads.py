@@ -857,12 +857,17 @@ class TestLogStreamRouting:
     def setup_method(self):
         self._app_logger = logging.getLogger("app")
         self._saved = list(self._app_logger.handlers)
+        # _configure_logging also flips these; leaking them hides records from caplog.
+        self._saved_propagate = self._app_logger.propagate
+        self._saved_level = self._app_logger.level
 
         self._app_logger.handlers.clear()
 
     def teardown_method(self):
         self._app_logger.handlers.clear()
         self._app_logger.handlers.extend(self._saved)
+        self._app_logger.propagate = self._saved_propagate
+        self._app_logger.setLevel(self._saved_level)
 
     def _streams(self):
         from app.main import _configure_logging
