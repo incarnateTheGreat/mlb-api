@@ -101,7 +101,7 @@ Respond with a JSON object containing:
 - "headline": A punchy, engaging headline (10-15 words max)
 - "summary": A 2-3 paragraph game recap in an engaging sportswriter style
 - "key_moments": An array of 3-5 pivotal moments from the game
-- "player_of_the_game": Object with "player_id", "player_name", "position", "stat_line" for the standout player (or null if unclear)
+- "player_of_the_game": Object with "player_name" (exactly as listed under top performers) for the standout player (or null if unclear)
 
 IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
 
@@ -110,16 +110,7 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
         # Parse the response
         parsed = self._parse_json_response(generation.text)
         
-        # Build the GameSummary
-        player_of_game = None
-        if parsed.get("player_of_the_game"):
-            potg = parsed["player_of_the_game"]
-            player_of_game = TopPerformer(
-                player_id=potg.get("player_id", 0),
-                player_name=potg.get("player_name", "Unknown"),
-                position=potg.get("position", ""),
-                stat_line=potg.get("stat_line", ""),
-            )
+        player_of_game = self._resolve_player_of_game(parsed.get("player_of_the_game"), boxscore)
         
         summary = GameSummary(
             game_id=boxscore.game_id,
@@ -135,6 +126,17 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
         )
         
         return summary, self._metadata(generation, start_time)
+
+    @staticmethod
+    def _resolve_player_of_game(raw: object, boxscore: GameBoxscore) -> Optional[TopPerformer]:
+        """Map the model's pick to a real boxscore performer; IDs and stat lines are never model-invented."""
+        if not isinstance(raw, dict):
+            return None
+        name = str(raw.get("player_name") or "").strip().casefold()
+        for performer in boxscore.top_performers:
+            if performer.player_name.casefold() == name:
+                return performer
+        return None
     
     async def generate_matchup_analysis(
         self,

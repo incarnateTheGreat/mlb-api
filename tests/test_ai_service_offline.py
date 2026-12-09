@@ -1,6 +1,7 @@
 """AI content service and /games/{id}/summary run offline against a fake provider."""
 
 import inspect
+import json
 import os
 from datetime import datetime
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from app.config import Settings
 from app.database import get_db
 from app.main import app
 from app.models.analysis import AIGenerationMetadata
-from app.models.game import GameBoxscore, GameSummary
+from app.models.game import GameBoxscore, GameSummary, TopPerformer
 from app.routers import games
 from app.services import ai_service as ai_module
 from app.services.ai_service import AIService, get_ai_service
@@ -155,3 +156,46 @@ def test_regenerate_is_honored_once_per_cooldown(summary_api):
     assert client.get("/games/1/summary?regenerate=true").json()["cached"] is True
 
     assert ai.generate_game_summary.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pick, expected_id", [
+    ({"player_id": "vguerrero", "player_name": "vladimir guerrero jr.", "stat_line": "made up"}, 665489),
+    ({"player_id": 1, "player_name": "Not In Boxscore"}, None),
+    ("Vladimir Guerrero Jr.", None),
+])
+async def test_player_of_the_game_comes_from_the_boxscore(monkeypatch, pick, expected_id):
+    service, client = offline_ai_service(monkeypatch)
+    client.messages.create.return_value = provider_message(json.dumps(
+        {"headline": "H", "summary": "S", "key_moments": [], "player_of_the_game": pick}))
+    boxscore = _boxscore()
+    real = TopPerformer(player_id=665489, player_name="Vladimir Guerrero Jr.", position="1B", stat_line="2-4, HR")
+    boxscore.top_performers = [real]
+
+    summary, _ = await service.generate_game_summary(boxscore)
+
+    if expected_id is None:
+        assert summary.player_of_the_game is None
+    else:
+        assert summary.player_of_the_game == real  # ID and stat line from data, not the model
+
+
+def test_unexpected_summary_error_text_is_not_leaked(summary_api):
+    client, ai, _, _ = summary_api
+    ai.generate_game_summary.side_effect = ValueError(SECRET)
+
+    response = client.get("/games/1/summary")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Failed to generate summary: generation_failed"
+    assert SECRET not in response.text
+
+
+def test_llm_unavailable_maps_to_503_with_safe_code(summary_api):
+    client, ai, _, _ = summary_api
+    ai.generate_game_summary.side_effect = LLMUnavailable("truncated_output")
+
+    response = client.get("/games/1/summary")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Failed to generate summary: truncated_output"

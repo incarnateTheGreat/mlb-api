@@ -15,6 +15,7 @@ Key concepts for the TS developer:
 from typing import Annotated, Optional
 from datetime import date as date_type
 import asyncio
+import logging
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.services.mlb_client import get_mlb_client, MLBStatsClient
 from app.services.ai_service import get_ai_service, AIService
+from app.services.llm_gateway import LLMUnavailable
 from app.services.cache_service import (
     get_cached_game_summary,
     cache_game_summary,
@@ -43,6 +45,8 @@ from app.models.contracts import (
     ScheduleRawResponseContract,
 )
 from app.utils import process_schedule_response
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -354,12 +358,12 @@ async def get_game_summary(
     # Generate AI summary
     try:
         summary, metadata = await ai_service.generate_game_summary(boxscore)
-    except Exception as e:
-        # If AI generation fails, return basic summary
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate summary: {str(e)}",
-        )
+    except LLMUnavailable as exc:
+        raise HTTPException(status_code=503, detail=f"Failed to generate summary: {exc.code}")
+    except Exception:
+        # Internal error text (e.g. validation details) stays in the logs.
+        logger.exception("Summary generation failed for game %s", game_id)
+        raise HTTPException(status_code=500, detail="Failed to generate summary: generation_failed")
     
     # Cache the result; only final games reach this point.
     try:
