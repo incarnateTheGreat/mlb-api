@@ -9,6 +9,8 @@ consistent, parseable JSON output that matches our Pydantic models.
 import json
 import logging
 import time
+import traceback
+from pathlib import Path
 from typing import Optional
 
 from app.config import get_settings
@@ -36,13 +38,13 @@ class AIService:
         self.settings = get_settings()
         self.model = self.settings.copilot_model or DEFAULT_ANTHROPIC_MODEL
 
-    async def _complete(self, prompt: str, max_tokens: int, temperature: float) -> Generation:
+    async def _complete(self, prompt: str, max_tokens: int) -> Generation:
         """Raise LLMUnavailable with a safe code; provider error text never reaches callers."""
         diagnostics: dict = {}
         try:
             async with LLMGateway(self.settings, timeout_ms=GENERATION_TIMEOUT_MS) as llm:
                 generation = await llm.generate(
-                    prompt, system=None, max_tokens=max_tokens, temperature=temperature,
+                    prompt, system=None, max_tokens=max_tokens,
                     models=[self.model, self.settings.copilot_fallback_model],
                     retries=self.settings.copilot_model_retries,
                     backoff_ms=self.settings.copilot_model_retry_backoff_ms,
@@ -52,6 +54,11 @@ class AIService:
             raise
         except Exception as exc:
             diagnostics.update(exception_metadata(exc))
+            # Where it failed (file:line:function) carries no prompt or provider content.
+            frames = traceback.extract_tb(exc.__traceback__)
+            if frames:
+                frame = frames[-1]
+                diagnostics["error_location"] = f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
             logger.warning("AI generation failed diagnostics=%s", json.dumps(diagnostics, sort_keys=True))
             raise LLMUnavailable("generation_failed") from None
         if generation.truncated:
@@ -74,7 +81,6 @@ class AIService:
         self,
         boxscore: GameBoxscore,
         max_tokens: int = 1024,
-        temperature: float = 0.7,
     ) -> tuple[GameSummary, AIGenerationMetadata]:
         """
         Generate an AI-powered game summary from boxscore data.
@@ -99,7 +105,7 @@ Respond with a JSON object containing:
 
 IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
 
-        generation = await self._complete(prompt, max_tokens, temperature)
+        generation = await self._complete(prompt, max_tokens)
         
         # Parse the response
         parsed = self._parse_json_response(generation.text)
@@ -142,7 +148,6 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
         matchup_facts: Optional[str] = None,
         computed_confidence: Optional[float] = None,
         max_tokens: int = 1024,
-        temperature: float = 0.7,
     ) -> tuple[MatchupAnalysis, AIGenerationMetadata]:
         """
         Generate AI-powered batter vs pitcher matchup analysis.
@@ -188,7 +193,7 @@ Respond with a JSON object containing:
 
 IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
 
-        generation = await self._complete(prompt, max_tokens, temperature)
+        generation = await self._complete(prompt, max_tokens)
         
         parsed = self._parse_json_response(generation.text)
         
@@ -229,7 +234,6 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
         batting_stats: Optional[dict] = None,
         pitching_stats: Optional[dict] = None,
         max_tokens: int = 1024,
-        temperature: float = 0.7,
     ) -> tuple[str, AIGenerationMetadata]:
         """Generate an AI-powered scouting report for a player."""
         start_time = time.time()
@@ -254,7 +258,7 @@ Write a 3-4 paragraph scouting report covering:
 
 Write in a professional scouting report style. Be specific and analytical."""
 
-        generation = await self._complete(prompt, max_tokens, temperature)
+        generation = await self._complete(prompt, max_tokens)
         
         return generation.text, self._metadata(generation, start_time)
     

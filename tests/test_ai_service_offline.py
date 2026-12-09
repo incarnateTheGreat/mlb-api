@@ -1,5 +1,6 @@
 """AI content service and /games/{id}/summary run offline against a fake provider."""
 
+import inspect
 import os
 from datetime import datetime
 from types import SimpleNamespace
@@ -51,8 +52,11 @@ async def test_generation_is_async_and_reports_real_token_split(monkeypatch):
     assert report == "Report text."
     assert (metadata.tokens_input, metadata.tokens_output, metadata.tokens_used) == (30, 7, 37)
     kwargs = client.messages.create.await_args.kwargs
-    assert kwargs["temperature"] == 0.7
     assert "system" not in kwargs
+    # The fake accepts anything, so check the call against the installed SDK's real
+    # signature: anthropic 2.x dropped `temperature` and production crashed on it.
+    real_create = anthropic.resources.messages.AsyncMessages.create
+    inspect.signature(real_create).bind(None, **kwargs)
     client.close.assert_awaited_once()  # No transport outlives the call.
     assert anthropic.AsyncAnthropic.call_args.kwargs["max_retries"] == 0
 

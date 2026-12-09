@@ -113,18 +113,18 @@ class LLMGateway:
 
     async def generate(
         self, prompt: str, *, system: str | None, max_tokens: int, models: list[str],
-        retries: int, backoff_ms: int, temperature: float | None = None,
-        diagnostics: dict | None = None,
+        retries: int, backoff_ms: int, diagnostics: dict | None = None,
     ) -> Generation:
         """Try each model in order, retrying only transient provider errors.
 
         Truncated output is returned with `truncated=True` so callers can still record
         usage; callers must not treat truncated text as an answer.
+
+        No sampling parameters: anthropic 2.x removed `temperature` from
+        `messages.create`, and passing it raises TypeError before any request is sent.
         """
         diagnostics = diagnostics if diagnostics is not None else {}
         options = {"system": system} if system else {}
-        if temperature is not None:
-            options["temperature"] = temperature
         for model in dict.fromkeys(filter(None, models)):
             for attempt in range(max(1, retries + 1)):
                 diagnostics.update(model=safe_label(model), attempt=attempt + 1, stage="client_initialization")

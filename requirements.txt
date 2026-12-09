@@ -31,7 +31,7 @@ pydantic-settings>=2.1.0
 python-dotenv>=1.0.0
 
 # AI
-anthropic>=0.18.0
+anthropic>=2.18.0,<3  # 2.x removed messages.create(temperature=...)
 
 # Web Push notifications (VAPID-signed messages to browser push services)
 pywebpush>=2.0.0
