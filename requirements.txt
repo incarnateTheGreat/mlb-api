@@ -42,6 +42,10 @@ pillow>=10.0.0
 # Math/stats (for sabermetrics)
 numpy>=1.26.0
 
+# Local text embeddings for vector retrieval (ONNX on CPU). Imported, and its
+# ~67 MB model downloaded, only when RAG_RETRIEVAL_MODE is shadow or hybrid.
+fastembed>=0.9.1,<0.10
+
 # Development
 pytest>=7.4.0
 pytest-asyncio>=0.23.0

@@ -66,11 +66,18 @@ def get_engine():
     """Get or create the async database engine."""
     global _engine
     if _engine is None:
+        settings = get_settings()
+        url = get_database_url()
+        from urllib.parse import urlparse
+
+        # Plaintext is only acceptable to a database on this machine.
+        if not settings.database_ssl and urlparse(url).hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise RuntimeError("DATABASE_SSL=false is only allowed for a localhost database")
         _engine = create_async_engine(
-            get_database_url(),
-            echo=get_settings().debug,  # Log SQL queries in debug mode
+            url,
+            echo=settings.debug,  # Log SQL queries in debug mode
             pool_pre_ping=True,  # Verify connections before using (important for serverless DBs)
-            connect_args={"ssl": True},  # Enable SSL for Neon
+            connect_args={"ssl": settings.database_ssl},  # Required by Neon
         )
 
         # Neon bills for the time the compute stays awake, which nothing in

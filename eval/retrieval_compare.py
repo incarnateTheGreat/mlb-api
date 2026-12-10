@@ -5,11 +5,12 @@ import json
 import math
 import platform
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 
-from app.services.rag_service import CorpusChunk, RAGService, RetrievalResult
+from app.services.rag_service import (
+    CANDIDATE_DEPTH, RRF_CONSTANT, CorpusChunk, RAGService, RetrievalResult, fuse_rankings,
+)
 from eval.local_embeddings import MODEL_ID, LocalEncoder, file_hash
 from eval.retrieval import (
     DATASET_PATH, PassageDataset, build_retriever, load_dataset,
@@ -17,8 +18,7 @@ from eval.retrieval import (
 )
 from eval.runner import fingerprint, save_report
 
-CANDIDATE_DEPTH = 20
-RRF_CONSTANT = 60
+__all__ = ["CANDIDATE_DEPTH", "RRF_CONSTANT", "fuse_rankings"]
 
 
 class Encoder(Protocol):
@@ -49,23 +49,6 @@ def as_hit(chunk: CorpusChunk, score: float) -> RetrievalResult:
         url=chunk.url, section=chunk.section, snippet=" ".join(chunk.text.split())[:200],
         score=score, text=chunk.text,
     )
-
-
-def fuse_rankings(lexical: list[RetrievalResult], semantic: list[RetrievalResult],
-                  top_k: int) -> list[RetrievalResult]:
-    """Equal-weight reciprocal rank fusion; raw cosine scales are not added."""
-    scores: dict[str, float] = {}
-    passages: dict[str, RetrievalResult] = {}
-    for ranking in (lexical, semantic):
-        seen = set()
-        for rank, hit in enumerate(ranking, 1):
-            if hit.chunk_id in seen:
-                continue
-            seen.add(hit.chunk_id)
-            scores[hit.chunk_id] = scores.get(hit.chunk_id, 0.0) + 1 / (RRF_CONSTANT + rank)
-            passages[hit.chunk_id] = hit
-    ordered = sorted(scores, key=lambda key: (-scores[key], key))
-    return [replace(passages[key], score=scores[key]) for key in ordered[:top_k]]
 
 
 class VectorRetriever:

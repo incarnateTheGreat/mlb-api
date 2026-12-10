@@ -61,6 +61,8 @@ def offline_service(monkeypatch, **settings_overrides):
     limiter = rate_limiter.RateLimiter()
     registry = SimpleNamespace(execute_tool_cached=AsyncMock(return_value=game_result()))
     rag = SimpleNamespace(retrieve=MagicMock(return_value=[]))
+    # Lexical-mode search is retrieve; tests keep configuring and asserting `retrieve`.
+    rag.search = AsyncMock(side_effect=lambda query, top_k=None: rag.retrieve(query, top_k=top_k))
     monkeypatch.setattr(copilot_service, "get_rate_limiter", lambda: limiter)
     monkeypatch.setattr(copilot_service, "get_tool_registry", lambda: registry)
     monkeypatch.setattr(copilot_service, "get_rag_service", lambda: rag)

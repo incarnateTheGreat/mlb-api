@@ -1,9 +1,10 @@
 """Week 3 RAG service: ingestion, chunking, vector retrieval, and citations."""
 
 import hashlib
+import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
@@ -12,8 +13,12 @@ from cachetools import TTLCache
 from app.config import get_settings
 from app.services.corpus_ingestion import CorpusValidator, APPROVED_SOURCES
 
+logger = logging.getLogger(__name__)
 
 TOKEN_REGEX = re.compile(r"[a-z0-9]+")
+# Hybrid takes this many candidates from each ranking before fusing.
+CANDIDATE_DEPTH = 20
+RRF_CONSTANT = 60
 
 
 @dataclass
@@ -43,6 +48,23 @@ class RetrievalResult:
     text: str = ""  # Full supporting passage; snippet is only for citation display.
 
 
+def fuse_rankings(lexical: list[RetrievalResult], semantic: list[RetrievalResult],
+                  top_k: int) -> list[RetrievalResult]:
+    """Equal-weight reciprocal rank fusion; raw cosine scales are not added."""
+    scores: dict[str, float] = {}
+    passages: dict[str, RetrievalResult] = {}
+    for ranking in (lexical, semantic):
+        seen = set()
+        for rank, hit in enumerate(ranking, 1):
+            if hit.chunk_id in seen:
+                continue
+            seen.add(hit.chunk_id)
+            scores[hit.chunk_id] = scores.get(hit.chunk_id, 0.0) + 1 / (RRF_CONSTANT + rank)
+            passages[hit.chunk_id] = hit
+    ordered = sorted(scores, key=lambda key: (-scores[key], key))
+    return [replace(passages[key], score=scores[key]) for key in ordered[:top_k]]
+
+
 class RAGService:
     """Local RAG service backed by markdown corpus and sparse-vector retrieval."""
 
@@ -57,6 +79,8 @@ class RAGService:
         self.validator = CorpusValidator()
         self._chunks: list[CorpusChunk] = []
         self._ingested = False
+        # Attached at startup only when vector retrieval is enabled.
+        self.vector_index = None
 
     def ensure_ingested(self) -> None:
         """Load and chunk corpus on first retrieval."""
@@ -116,23 +140,57 @@ class RAGService:
             score = self._cosine_similarity(qvec, chunk.vector)
             if score < self.min_score:
                 continue
-            scored.append(
-                RetrievalResult(
-                    chunk_id=chunk.chunk_id,
-                    source_id=chunk.source_id,
-                    title=chunk.title,
-                    url=chunk.url,
-                    section=chunk.section,
-                    snippet=self._snippet(chunk.text),
-                    score=score,
-                    text=chunk.text,
-                )
-            )
+            scored.append(self._hit(chunk, score))
 
         scored.sort(key=lambda item: item.score, reverse=True)
         top_results = scored[:limit]
         self.query_cache[cache_key] = list(top_results)
         return top_results
+
+    async def search(self, query: str, top_k: Optional[int] = None) -> list[RetrievalResult]:
+        """Copilot entry point: hybrid when a serving vector index is ready, else lexical."""
+        limit = top_k or self.top_k
+        if self.vector_index is None or not self.vector_index.serving:
+            return self.retrieve(query, top_k=limit)
+        try:
+            return await self._hybrid(query, limit)
+        except Exception as exc:
+            logger.warning("Vector retrieval failed (%s); using lexical", type(exc).__name__)
+            return self.retrieve(query, top_k=limit)
+
+    async def _semantic(self, query: str, limit: int) -> list[RetrievalResult]:
+        self.ensure_ingested()
+        by_id = {chunk.chunk_id: chunk for chunk in self._chunks}
+        return [
+            self._hit(by_id[chunk_id], similarity)
+            for chunk_id, similarity in await self.vector_index.search(query, limit)
+            if chunk_id in by_id
+        ]
+
+    async def _hybrid(self, query: str, limit: int) -> list[RetrievalResult]:
+        lexical = self.retrieve(query, top_k=CANDIDATE_DEPTH)
+        # Vector search always has a nearest passage, even for questions the corpus
+        # cannot answer. Lexical support stays the gate so abstention is unchanged.
+        if not lexical:
+            return []
+        return fuse_rankings(lexical, await self._semantic(query, CANDIDATE_DEPTH), limit)
+
+    async def compare(self, query: str) -> dict[str, list[RetrievalResult] | None]:
+        """Each ranking for one query; semantic/hybrid are None until the index is ready."""
+        result: dict[str, list[RetrievalResult] | None] = {
+            "lexical": self.retrieve(query, top_k=self.top_k), "semantic": None, "hybrid": None,
+        }
+        if self.vector_index is not None and self.vector_index.ready:
+            result["semantic"] = await self._semantic(query, self.top_k)
+            result["hybrid"] = await self._hybrid(query, self.top_k)
+        return result
+
+    def _hit(self, chunk: CorpusChunk, score: float) -> RetrievalResult:
+        return RetrievalResult(
+            chunk_id=chunk.chunk_id, source_id=chunk.source_id, title=chunk.title,
+            url=chunk.url, section=chunk.section, snippet=self._snippet(chunk.text),
+            score=score, text=chunk.text,
+        )
 
     def retrieval_stats(self, results: list[RetrievalResult]) -> dict[str, int]:
         """Basic retrieval telemetry used in copilot warnings and tracing."""

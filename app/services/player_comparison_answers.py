@@ -59,11 +59,11 @@ def _citations(evidence: PlayerComparison) -> list[Citation]:
     ) for season in (evidence.baseline, evidence.comparison) if _has_values(season)]
 
 
-def _ops_document(service):
+async def _ops_document(service):
     if not service.settings.rag_enabled:
         return None
     try:
-        hits = service.rag_service.retrieve(OPS_QUERY, top_k=service.settings.rag_top_k)
+        hits = await service.rag_service.search(OPS_QUERY, top_k=service.settings.rag_top_k)
         for hit in hits:
             if (hit.source_id == "stats_sabermetrics" and hit.section.split(" > ")[-1] == OPS_SECTION
                     and hit.url == "https://www.mlb.com/glossary/standard-stats/on-base-plus-slugging"
@@ -103,17 +103,17 @@ async def answer_player_comparison(service, request, response, decision, start):
         response.reason = "player_statistics_incomplete"
         response.warnings.append("Missing, invalid, or ambiguous season values were not filled in")
     if intent == "ops_change":
-        _append_ops(service, request, response, evidence, labels)
+        await _append_ops(service, request, response, evidence, labels)
     return service._finish(response, start)
 
 
-def _append_ops(service, request, response, evidence, labels):
+async def _append_ops(service, request, response, evidence, labels):
     if request.mode == "tool":
         response.status, response.reason = "partial", "explanation_requires_hybrid"
         response.warnings.append("Tool-only mode returns statistics, not the requested corpus explanation")
         return
     started = time.monotonic()
-    document = _ops_document(service)
+    document = await _ops_document(service)
     response.timing.retrieval_ms = service._elapsed(started)
     math = render_ops_changes(evidence)
     if document is None:

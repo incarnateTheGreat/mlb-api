@@ -7,7 +7,7 @@ BaseSettings automatically reads from .env and validates types.
 """
 
 from functools import lru_cache
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     
     # Database
     database_url: str
+    # Neon requires TLS. Only a local throwaway Postgres (localhost) should set this false.
+    database_ssl: bool = True
     
     # External APIs
     anthropic_ssl_verify: bool = True
@@ -67,6 +69,14 @@ class Settings(BaseSettings):
     rag_min_score: float = 0.18
     rag_chunk_size_chars: int = 700
     rag_max_context_chars: int = Field(default=12000, gt=0)
+    # Vector retrieval (pgvector + local embeddings). "lexical" never loads a model
+    # or touches pgvector. "shadow" builds the index for /health/retrieval comparisons
+    # while the copilot stays lexical. "hybrid" fuses vector ranks into copilot retrieval.
+    rag_retrieval_mode: Literal["lexical", "shadow", "hybrid"] = "lexical"
+    rag_embedding_model: str = "BAAI/bge-small-en-v1.5"
+    rag_embedding_cache_dir: Optional[str] = None
+    # /health/retrieval is always available locally; on Railway only when enabled.
+    retrieval_debug_enabled: bool = False
     
     # Rate limiting (Milestone 4)
     copilot_rate_limit_enabled: bool = True

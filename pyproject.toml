@@ -17,6 +17,7 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "anthropic>=2.18.0,<3",
     "numpy>=1.26.0",
+    "fastembed>=0.9.1,<0.10",
 ]
 
 [project.optional-dependencies]

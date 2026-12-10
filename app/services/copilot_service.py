@@ -232,7 +232,7 @@ class CopilotService:
             response.confidence = "high" if evidence else "low"
             return self._finish(response, start)
 
-        self._collect_documents(request, response, evidence)
+        await self._collect_documents(request, response, evidence)
         return await self._resolve_evidence(request, response, evidence, tool_answer, start)
 
     @staticmethod
@@ -324,11 +324,11 @@ class CopilotService:
         ))
         return snapshot
 
-    def _collect_documents(self, request, response, evidence):
+    async def _collect_documents(self, request, response, evidence):
         retrieval_start = time.monotonic()
         if self.settings.rag_enabled:
             try:
-                results = self.rag_service.retrieve(request.query, top_k=self.settings.rag_top_k)
+                results = await self.rag_service.search(request.query, top_k=self.settings.rag_top_k)
                 remaining = self.settings.rag_max_context_chars
                 for item in results:
                     passage = item.text or item.snippet
