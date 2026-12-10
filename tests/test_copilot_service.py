@@ -150,6 +150,8 @@ async def test_rag_mode_with_mock_llm_reports_zero_generation_tokens(service) ->
     assert response.policy_tokens == 18
     assert "mock" in response.model_info.model_name.lower()
     assert [citation.source_type for citation in response.citations] == ["document"]
+    assert response.citations[0].chunk_id == "doc:rules:0"
+    assert response.citations[0].retrieval_method == "lexical"
     assert "no factual answer was generated" in response.answer
     assert any("Mock LLM mode enabled" in warning for warning in response.warnings)
     service.client.messages.create.assert_awaited_once()

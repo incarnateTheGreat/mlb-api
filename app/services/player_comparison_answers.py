@@ -127,7 +127,9 @@ async def _append_ops(service, request, response, evidence, labels):
         response.answer += "\n\nThe selected seasons lack rates needed to explain the OPS change."
     response.citations.append(Citation(source_id=document.source_id, source_type="document",
                                        title=document.title, url=document.url,
-                                       section=document.section, snippet=document.snippet))
+                                       section=document.section, snippet=document.snippet,
+                                       chunk_id=document.chunk_id,
+                                       retrieval_method=document.method))
     # Preserve the complete local paragraph, including its explicit hypothetical-example
     # caveat. Never substitute its example numbers for the player's missing statistics.
     body = "\n".join(line for line in document.text.splitlines() if not line.startswith("#")).strip()

@@ -340,7 +340,8 @@ class CopilotService:
                         id=f"D{len(evidence) + 1}", content=passage,
                         citation=Citation(source_id=item.source_id, source_type="document",
                                           title=item.title, url=item.url, snippet=item.snippet,
-                                          section=item.section),
+                                          section=item.section, chunk_id=item.chunk_id,
+                                          retrieval_method=item.method),
                     ))
             except Exception as exc:
                 logger.warning("Copilot retrieval failed (%s)", type(exc).__name__)

@@ -107,6 +107,12 @@ class Citation(BaseModel):
         description="Relevant excerpt supporting the claim (50-200 chars)"
     )
     section: Optional[str] = Field(None, description="Section/heading within source")
+    chunk_id: Optional[str] = Field(
+        None, description="Corpus passage ID (document citations only); matches rag_chunk_embeddings.chunk_id"
+    )
+    retrieval_method: Optional[Literal["lexical", "semantic", "hybrid"]] = Field(
+        None, description="Search method that returned the passage (document citations only)"
+    )
 
 
 class ToolCall(BaseModel):

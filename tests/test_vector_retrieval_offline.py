@@ -225,6 +225,22 @@ async def test_compare_reports_none_until_the_index_is_ready(rag):
     assert rankings["lexical"] and rankings["semantic"] is None and rankings["hybrid"] is None
 
 
+async def test_every_hit_records_the_method_that_produced_it(rag):
+    query = "OPS OBP SLG slugging"
+    assert {hit.method for hit in await rag.search(query)} == {"lexical"}
+
+    second = rag.retrieve(query, top_k=rag_module.CANDIDATE_DEPTH)[1].chunk_id
+    rag.vector_index = StubIndex([(second, 0.9)])
+    assert {hit.method for hit in await rag.search(query)} == {"hybrid"}
+    rankings = await rag.compare(query)
+    assert [hit.method for hit in rankings["semantic"]] == ["semantic"]
+    assert {hit.method for hit in rankings["lexical"]} == {"lexical"}
+
+    # A failed vector search falls back to lexical and must say so.
+    rag.vector_index = StubIndex([], error=TimeoutError())
+    assert {hit.method for hit in await rag.search(query)} == {"lexical"}
+
+
 # ---------------------------------------------------------------- debug route
 
 def _settings(**overrides):

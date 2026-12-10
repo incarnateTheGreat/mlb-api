@@ -46,6 +46,7 @@ class RetrievalResult:
     snippet: str
     score: float
     text: str = ""  # Full supporting passage; snippet is only for citation display.
+    method: str = "lexical"  # lexical | semantic | hybrid: which ranking produced this hit.
 
 
 def fuse_rankings(lexical: list[RetrievalResult], semantic: list[RetrievalResult],
@@ -62,7 +63,7 @@ def fuse_rankings(lexical: list[RetrievalResult], semantic: list[RetrievalResult
             scores[hit.chunk_id] = scores.get(hit.chunk_id, 0.0) + 1 / (RRF_CONSTANT + rank)
             passages[hit.chunk_id] = hit
     ordered = sorted(scores, key=lambda key: (-scores[key], key))
-    return [replace(passages[key], score=scores[key]) for key in ordered[:top_k]]
+    return [replace(passages[key], score=scores[key], method="hybrid") for key in ordered[:top_k]]
 
 
 class RAGService:
@@ -162,7 +163,7 @@ class RAGService:
         self.ensure_ingested()
         by_id = {chunk.chunk_id: chunk for chunk in self._chunks}
         return [
-            self._hit(by_id[chunk_id], similarity)
+            self._hit(by_id[chunk_id], similarity, method="semantic")
             for chunk_id, similarity in await self.vector_index.search(query, limit)
             if chunk_id in by_id
         ]
@@ -185,11 +186,11 @@ class RAGService:
             result["hybrid"] = await self._hybrid(query, self.top_k)
         return result
 
-    def _hit(self, chunk: CorpusChunk, score: float) -> RetrievalResult:
+    def _hit(self, chunk: CorpusChunk, score: float, method: str = "lexical") -> RetrievalResult:
         return RetrievalResult(
             chunk_id=chunk.chunk_id, source_id=chunk.source_id, title=chunk.title,
             url=chunk.url, section=chunk.section, snippet=self._snippet(chunk.text),
-            score=score, text=chunk.text,
+            score=score, text=chunk.text, method=method,
         )
 
     def retrieval_stats(self, results: list[RetrievalResult]) -> dict[str, int]:
