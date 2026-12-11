@@ -17,7 +17,7 @@ from app.database import get_db
 from app.main import app
 from app.models.analysis import AIGenerationMetadata
 from app.models.game import GameBoxscore, GameSummary, TopPerformer
-from app.routers import games
+from app.routers import games, players
 from app.services import ai_service as ai_module
 from app.services.ai_service import AIService, get_ai_service
 from app.services.llm_gateway import LLMUnavailable
@@ -199,3 +199,146 @@ def test_llm_unavailable_maps_to_503_with_safe_code(summary_api):
 
     assert response.status_code == 503
     assert response.json()["detail"] == "Failed to generate summary: truncated_output"
+
+
+@pytest.fixture
+def scouting_api(monkeypatch):
+    metadata = AIGenerationMetadata(model="m", tokens_used=37, tokens_input=30, tokens_output=7,
+                                    generation_time_ms=5, cached=False)
+    ai = SimpleNamespace(generate_scouting_report=AsyncMock(return_value=("Report text.", metadata)))
+    mlb = SimpleNamespace(get_player=AsyncMock(return_value=SimpleNamespace(full_name="A Player")),
+                          get_player_stats=AsyncMock(return_value={"avg": ".300"}))
+    stored = {}
+
+    async def cached(db, cache_type, key):
+        # A copy, like a fresh database read: a hit must not alter what is stored.
+        return json.loads(json.dumps(stored[(cache_type, key)])) if (cache_type, key) in stored else None
+
+    async def store(db, cache_type, key, data, ttl_seconds):
+        stored[(cache_type, key)] = json.loads(json.dumps(data))
+        store.ttl = ttl_seconds
+
+    monkeypatch.setattr(players, "get_cached_data", cached)
+    monkeypatch.setattr(players, "cache_data", store)
+    monkeypatch.setattr(players, "_recent_regenerations", players.TTLCache(maxsize=8, ttl=60))
+
+    async def no_db():
+        yield None
+
+    app.dependency_overrides.update({
+        get_db: no_db, get_mlb_client: lambda: mlb, get_ai_service: lambda: ai,
+    })
+    try:
+        yield TestClient(app), ai, mlb, stored, store
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_scouting_report_is_saved_and_reused_without_calling_the_ai(scouting_api):
+    client, ai, mlb, stored, store = scouting_api
+    first = client.get("/players/1/scouting-report?season=2025").json()
+    second = client.get("/players/1/scouting-report?season=2025").json()
+
+    assert first["metadata"]["cached"] is False
+    assert second["metadata"]["cached"] is True
+    assert second["scouting_report"] == first["scouting_report"] == "Report text."
+    ai.generate_scouting_report.assert_awaited_once()
+    mlb.get_player.assert_awaited_once()  # A saved report needs no MLB lookup either.
+    assert store.ttl == players.SCOUTING_REPORT_TTL_SECONDS
+    assert stored[("scouting_report", "1:2025")]["metadata"]["cached"] is False
+
+
+def test_each_season_has_its_own_scouting_report(scouting_api):
+    client, ai, _, _, _ = scouting_api
+    client.get("/players/1/scouting-report?season=2024")
+    client.get("/players/1/scouting-report?season=2025")
+    assert ai.generate_scouting_report.await_count == 2
+
+
+def test_scouting_regenerate_is_honored_once_per_cooldown(scouting_api):
+    client, ai, _, _, _ = scouting_api
+    client.get("/players/1/scouting-report")
+    assert client.get("/players/1/scouting-report?regenerate=true").json()["metadata"]["cached"] is False
+    assert client.get("/players/1/scouting-report?regenerate=true").json()["metadata"]["cached"] is True
+    assert ai.generate_scouting_report.await_count == 2
+
+
+def test_scouting_report_is_returned_when_saving_fails(scouting_api, monkeypatch):
+    client, ai, _, stored, _ = scouting_api
+
+    async def broken(*args):
+        raise ConnectionError("database down")
+
+    monkeypatch.setattr(players, "cache_data", broken)
+    response = client.get("/players/1/scouting-report")
+
+    assert response.status_code == 200
+    assert response.json()["scouting_report"] == "Report text."
+    assert stored == {}
+
+
+def test_failed_scouting_generation_is_not_saved(scouting_api):
+    client, ai, _, stored, _ = scouting_api
+    ai.generate_scouting_report.side_effect = LLMUnavailable("truncated_output")
+
+    assert client.get("/players/1/scouting-report").status_code == 500
+    assert stored == {}
+
+
+MATCHUP_TEXT = json.dumps({"advantage": "batter", "analysis": "Narrated.", "key_factors": ["a"],
+                           "prediction": "Hit."})
+
+
+def _matchup(service, facts="Facts v1", at_bats=10):
+    return service.generate_matchup_analysis(
+        batter_name="B", batter_id=1, batter_stats={}, pitcher_name="P", pitcher_id=2,
+        pitcher_stats={}, historical_matchup={"at_bats": at_bats}, matchup_facts=facts,
+        computed_confidence=0.4,
+    )
+
+
+@pytest.fixture
+def matchup_service(monkeypatch):
+    monkeypatch.setattr(ai_module, "_matchup_texts", ai_module.TTLCache(maxsize=8, ttl=60))
+    service, client = offline_ai_service(monkeypatch)
+    client.messages.create.return_value = provider_message(MATCHUP_TEXT, input_tokens=30, output_tokens=7)
+    return service, client
+
+
+@pytest.mark.asyncio
+async def test_matchup_text_is_reused_while_the_facts_are_unchanged(matchup_service):
+    service, client = matchup_service
+    first, first_meta = await _matchup(service)
+    second, second_meta = await _matchup(service)
+
+    assert client.messages.create.await_count == 1
+    assert second.analysis == first.analysis == "Narrated."
+    assert (first_meta.cached, first_meta.tokens_used) == (False, 37)
+    assert (second_meta.cached, second_meta.tokens_used) == (True, 0)
+
+
+@pytest.mark.asyncio
+async def test_changed_matchup_facts_get_new_text(matchup_service):
+    service, client = matchup_service
+    await _matchup(service, facts="Facts v1")
+    await _matchup(service, facts="Facts v2")
+    assert client.messages.create.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_matchup_numbers_always_come_from_current_data(matchup_service):
+    service, _ = matchup_service
+    await _matchup(service, at_bats=10)
+    reused, meta = await _matchup(service, at_bats=12)
+    assert meta.cached is True
+    assert reused.career_at_bats == 12
+    assert reused.confidence == 0.4
+
+
+@pytest.mark.asyncio
+async def test_unparseable_matchup_output_is_not_reused(matchup_service):
+    service, client = matchup_service
+    client.messages.create.return_value = provider_message("not json")
+    await _matchup(service)
+    await _matchup(service)
+    assert client.messages.create.await_count == 2

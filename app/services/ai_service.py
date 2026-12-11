@@ -6,12 +6,15 @@ just Python syntax. Key pattern: we structure prompts carefully to get
 consistent, parseable JSON output that matches our Pydantic models.
 """
 
+import hashlib
 import json
 import logging
 import time
 import traceback
 from pathlib import Path
 from typing import Optional
+
+from cachetools import TTLCache
 
 from app.config import get_settings
 from app.constants import DEFAULT_ANTHROPIC_MODEL
@@ -24,6 +27,11 @@ logger = logging.getLogger(__name__)
 
 # Long-form recaps need more time than the copilot's interactive budget.
 GENERATION_TIMEOUT_MS = 30000
+
+# Model-written matchup text keyed by the exact prompt. Same prompt means same
+# facts, so the text is still accurate; any change in the numbers changes the
+# key. In memory only: no database space, cleared on restart.
+_matchup_texts: TTLCache = TTLCache(maxsize=512, ttl=24 * 60 * 60)
 
 
 class AIService:
@@ -195,9 +203,21 @@ Respond with a JSON object containing:
 
 IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
 
-        generation = await self._complete(prompt, max_tokens)
-        
-        parsed = self._parse_json_response(generation.text)
+        key = hashlib.sha256(f"{self.model}\n{prompt}".encode()).hexdigest()
+        saved = _matchup_texts.get(key)
+        if saved is not None:
+            parsed, model = saved
+            metadata = AIGenerationMetadata(
+                model=model, tokens_used=0, generation_time_ms=int((time.time() - start_time) * 1000),
+                cached=True,
+            )
+        else:
+            generation = await self._complete(prompt, max_tokens)
+            parsed = self._parse_json_response(generation.text)
+            if parsed.get("analysis"):
+                # Unparseable or empty output is not reused; the next request tries again.
+                _matchup_texts[key] = (parsed, generation.model)
+            metadata = self._metadata(generation, start_time)
         
         # Extract historical stats if available
         hist = historical_matchup or {}
@@ -227,7 +247,7 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
             prediction=parsed.get("prediction", ""),
         )
         
-        return analysis, self._metadata(generation, start_time)
+        return analysis, metadata
     
     async def generate_scouting_report(
         self,
