@@ -8,7 +8,9 @@ from datetime import date
 from typing import Any, Optional
 
 from app.services.memory_cache import (
+    cached_head_to_head_schedule,
     cached_league_rates,
+    cached_pitcher_game_logs,
     cached_team_info,
     cached_team_detail,
     cached_team_leaders,
@@ -291,6 +293,7 @@ class TeamsMixin:
         
         return await self._get("/people", params=params)
 
+    @cached_pitcher_game_logs
     async def get_pitcher_game_logs(
         self,
         pitcher_ids: list[int],
@@ -320,6 +323,7 @@ class TeamsMixin:
         
         return await self._get("/people", params=params)
 
+    @cached_head_to_head_schedule
     async def get_head_to_head_schedule(
         self,
         team_id: int,

@@ -2,17 +2,30 @@
 Players router — endpoints for player data and stats.
 """
 
+import logging
 from typing import Optional
 
+from cachetools import TTLCache
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import get_db
 from app.models.player import PlayerBio, BattingStats, GameLogsResponse
 from app.services.mlb_client import get_mlb_client, MLBStatsClient
 from app.services.ai_service import get_ai_service, AIService
+from app.services.cache_service import cache_data, get_cached_data
 from app.services.sabermetrics import enhance_batting_stats
 
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
+
+# A report is written once and reused; regenerate replaces it.
+SCOUTING_REPORT_TTL_SECONDS = 60 * 60 * 24 * 30
+REGENERATE_COOLDOWN_SECONDS = 600
+# Caps how often one player's report can be rewritten, however often regenerate is sent.
+_recent_regenerations: TTLCache = TTLCache(maxsize=1024, ttl=REGENERATE_COOLDOWN_SECONDS)
 
 
 @router.get("/{player_id}", response_model=PlayerBio)
@@ -94,7 +107,12 @@ async def get_player_stats(
 async def get_scouting_report(
     player_id: int,
     season: int = Query(default=2024, ge=1900, le=2100),
-    regenerate: bool = Query(default=False),
+    regenerate: bool = Query(
+        default=False,
+        description="Replace the saved report with a new one. Honored at most once per player and season "
+                    f"every {REGENERATE_COOLDOWN_SECONDS // 60} minutes; otherwise the saved report is returned.",
+    ),
+    db: AsyncSession = Depends(get_db),
     mlb_client: MLBStatsClient = Depends(get_mlb_client),
     ai_service: AIService = Depends(get_ai_service),
 ) -> dict:
@@ -103,7 +121,23 @@ async def get_scouting_report(
     
     Analyzes the player's stats and generates a professional
     scouting report highlighting strengths, weaknesses, and projections.
+
+    The first report for a player and season is saved and returned on later
+    requests (`metadata.cached` is true) without calling the AI again.
     """
+    cache_key = f"{player_id}:{season}"
+    if regenerate:
+        if cache_key in _recent_regenerations:
+            regenerate = False
+        else:
+            _recent_regenerations[cache_key] = True
+
+    if not regenerate:
+        saved = await get_cached_data(db, "scouting_report", cache_key)
+        if saved:
+            saved["metadata"]["cached"] = True
+            return saved
+
     # Fetch player info and stats
     try:
         player = await mlb_client.get_player(player_id)
@@ -127,13 +161,19 @@ async def get_scouting_report(
             detail=f"Failed to generate scouting report: {str(e)}",
         )
     
-    return {
+    result = {
         "player_id": player_id,
         "player_name": player.full_name,
         "season": season,
         "scouting_report": report,
-        "metadata": metadata.model_dump(),
+        "metadata": metadata.model_dump(mode="json"),
     }
+    try:
+        await cache_data(db, "scouting_report", cache_key, result, SCOUTING_REPORT_TTL_SECONDS)
+    except Exception:
+        # The report is still returned; it will be generated again next time.
+        logger.warning("Failed to save scouting report player=%s season=%s", player_id, season)
+    return result
 
 
 @router.get("/{player_id}/profile")

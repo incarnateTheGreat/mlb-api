@@ -8,6 +8,9 @@ Key differences from the Postgres cache:
 - In-memory: Much faster (nanoseconds vs milliseconds)
 - Not persistent: Lost on restart
 - Per-instance: Not shared across workers
+- Copy on read: a caller mutating its result cannot corrupt the cached entry
+- Shared misses: concurrent requests for the same missing key make one
+  upstream call (see _shared_fetch)
 
 Use this for:
 - High-frequency read-only data (game feeds during live games)
@@ -20,10 +23,13 @@ Use Postgres cache (CacheService) for:
 - Shared state across multiple workers
 """
 
+import asyncio
+import copy
 import hashlib
 import json
-from functools import wraps
-from typing import Any, Callable, Optional, TypeVar
+from dataclasses import asdict, dataclass
+from functools import partial, wraps
+from typing import Any, Awaitable, Callable, Optional, TypeVar
 
 import orjson
 from cachetools import TTLCache
@@ -71,6 +77,25 @@ _matchup_cache: TTLCache = TTLCache(maxsize=200, ttl=1800)
 # Short TTL because gamelogs include live game data that updates during games
 _gamelogs_cache: TTLCache = TTLCache(maxsize=200, ttl=120)
 
+# Final boxscore cache: 1 hour TTL, max 100 games
+# Only for games already Final, whose boxscores no longer change. The preview
+# reads one per club to fall back to that club's last batting order.
+_final_boxscore_cache: TTLCache = TTLCache(maxsize=100, ttl=3600)
+
+# Every cache, keyed by the name reported in get_cache_stats().
+_REGIONS: dict[str, TTLCache] = {
+    "game_feed": _game_feed_cache,
+    "game_feed_bytes": _game_feed_bytes_cache,
+    "game_content": _game_content_cache,
+    "schedule": _schedule_cache,
+    "player": _player_cache,
+    "standings": _standings_cache,
+    "teams": _teams_cache,
+    "matchup": _matchup_cache,
+    "gamelogs": _gamelogs_cache,
+    "final_boxscore": _final_boxscore_cache,
+}
+
 
 # ============================================================================
 # Cache Decorators
@@ -86,86 +111,111 @@ def _make_cache_key(*args, **kwargs) -> str:
     return hashlib.md5(key_data.encode(), usedforsecurity=False).hexdigest()
 
 
+@dataclass
+class _Counters:
+    hits: int = 0  # served from the cache
+    misses: int = 0  # started an upstream fetch
+    coalesced: int = 0  # joined a fetch already in flight for the same key
+    errors: int = 0  # fetches that raised; failures are never cached
+
+
+_counters: dict[str, _Counters] = {name: _Counters() for name in _REGIONS}
+_inflight: dict[tuple[str, str], asyncio.Task] = {}
+_MISSING = object()
+
+
+def _lookup(region: str, key: str) -> Any:
+    # .get() rather than `in` then [] so an entry expiring in between cannot raise.
+    value = _REGIONS[region].get(key, _MISSING)
+    if value is not _MISSING:
+        _counters[region].hits += 1
+    return value
+
+
+async def _fill(region: str, key: str, fetch: Callable[[], Awaitable[Any]]) -> Any:
+    try:
+        value = await fetch()
+    except Exception:
+        _counters[region].errors += 1
+        raise
+    _REGIONS[region][key] = value
+    return value
+
+
+def _release(region: str, key: str, task: asyncio.Task) -> None:
+    if _inflight.get((region, key)) is task:
+        del _inflight[(region, key)]
+    if not task.cancelled():
+        # Retrieve the outcome so a failure nobody awaited is not reported as unhandled.
+        task.exception()
+
+
+async def _shared_fetch(region: str, key: str, fetch: Callable[[], Awaitable[Any]]) -> Any:
+    """Run one upstream fetch per missing key; concurrent callers await the same task."""
+    loop = asyncio.get_running_loop()
+    task = _inflight.get((region, key))
+    # A task from another event loop (tests use a fresh loop per test) cannot be awaited here.
+    if task is not None and task.get_loop() is loop:
+        _counters[region].coalesced += 1
+    else:
+        _counters[region].misses += 1
+        task = loop.create_task(_fill(region, key, fetch))
+        _inflight[(region, key)] = task
+        task.add_done_callback(partial(_release, region, key))
+    # Shielded so one caller's cancellation (disconnect, timeout) does not
+    # cancel the fetch other callers are waiting on.
+    return await asyncio.shield(task)
+
+
+async def _get_or_fetch(region: str, key: str, fetch: Callable[[], Awaitable[Any]]) -> Any:
+    value = _lookup(region, key)
+    if value is _MISSING:
+        value = await _shared_fetch(region, key, fetch)
+    # Each caller gets its own copy, so mutating a result cannot change what
+    # the next request reads.
+    return copy.deepcopy(value)
+
+
+def _cached(region: str, key: Callable[..., str]) -> Callable[[Callable[..., T]], Callable[..., T]]:
+    """Cache an async client method; `key` receives the method's arguments without self."""
+    def decorator(func: Callable[..., T]) -> Callable[..., T]:
+        @wraps(func)
+        async def wrapper(self, *args, **kwargs):
+            return await _get_or_fetch(
+                region, key(*args, **kwargs), lambda: func(self, *args, **kwargs)
+            )
+        return wrapper
+    return decorator
+
+
 def cached_game_feed(func: Callable[..., T]) -> Callable[..., T]:
     """
     Decorator to cache game feed API calls.
     
     Short 10-second TTL for live game data that updates frequently.
     """
-    @wraps(func)
-    async def wrapper(self, game_id: int, *args, **kwargs) -> T:
-        cache_key = f"feed:{game_id}"
-        
-        # Check cache
-        if cache_key in _game_feed_cache:
-            return _game_feed_cache[cache_key]
-        
-        # Fetch from API
-        result = await func(self, game_id, *args, **kwargs)
-        
-        # Store in cache
-        _game_feed_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached("game_feed", lambda game_id, *_, **__: f"feed:{game_id}")(func)
 
 
-def cached_game_feed_bytes(func: Callable[..., T]) -> Callable[..., T]:
+async def get_or_fetch_game_feed_bytes(
+    game_id: int, fetch: Callable[[], Awaitable[dict]]
+) -> tuple[bytes, bool]:
     """
-    Decorator to cache game feed as pre-serialized JSON bytes.
+    Pre-serialized game feed JSON for the /feed endpoint, and whether it was cached.
     
-    Returns (bytes, dict) tuple - bytes for fast HTTP response,
-    dict for any processing that needs the parsed data.
-    
-    This avoids re-serializing multi-MB payloads on every request,
-    which is the main bottleneck for live game feed endpoints.
+    Serializing a multi-MB payload once with orjson avoids repeating it on
+    every request. Bytes are immutable, so no copy is needed, and concurrent
+    misses share one upstream fetch.
     """
-    @wraps(func)
-    async def wrapper(self, game_id: int, *args, **kwargs) -> tuple[bytes, dict]:
-        cache_key = f"feed_bytes:{game_id}"
-        
-        # Check cache
-        if cache_key in _game_feed_bytes_cache:
-            return _game_feed_bytes_cache[cache_key]
-        
-        # Fetch from API
-        result = await func(self, game_id, *args, **kwargs)
-        
-        # Serialize once with orjson (10x faster than stdlib json)
-        json_bytes = orjson.dumps(result)
-        cached_value = (json_bytes, result)
-        
-        # Store in cache
-        _game_feed_bytes_cache[cache_key] = cached_value
-        return cached_value
-    
-    return wrapper
+    key = f"feed_bytes:{game_id}"
+    cached = _lookup("game_feed_bytes", key)
+    if cached is not _MISSING:
+        return cached, True
 
+    async def load() -> bytes:
+        return orjson.dumps(await fetch())
 
-def get_cached_game_feed_bytes(game_id: int) -> Optional[bytes]:
-    """
-    Get pre-serialized game feed JSON bytes from cache.
-    
-    Returns None if not cached. Use this in endpoints to return
-    cached bytes directly without re-serialization.
-    """
-    cache_key = f"feed_bytes:{game_id}"
-    if cache_key in _game_feed_bytes_cache:
-        json_bytes, _ = _game_feed_bytes_cache[cache_key]
-        return json_bytes
-    return None
-
-
-def cache_game_feed_bytes(game_id: int, data: dict) -> bytes:
-    """
-    Cache game feed data and return serialized JSON bytes.
-    
-    Use this to serialize once and cache both the bytes and dict.
-    """
-    cache_key = f"feed_bytes:{game_id}"
-    json_bytes = orjson.dumps(data)
-    _game_feed_bytes_cache[cache_key] = (json_bytes, data)
-    return json_bytes
+    return await _shared_fetch("game_feed_bytes", key, load), False
 
 
 def cached_game_content(func: Callable[..., T]) -> Callable[..., T]:
@@ -174,22 +224,7 @@ def cached_game_content(func: Callable[..., T]) -> Callable[..., T]:
     
     5-minute TTL since highlights don't change as frequently.
     """
-    @wraps(func)
-    async def wrapper(self, game_id: int, *args, **kwargs) -> T:
-        cache_key = f"content:{game_id}"
-        
-        # Check cache
-        if cache_key in _game_content_cache:
-            return _game_content_cache[cache_key]
-        
-        # Fetch from API
-        result = await func(self, game_id, *args, **kwargs)
-        
-        # Store in cache
-        _game_content_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached("game_content", lambda game_id, *_, **__: f"content:{game_id}")(func)
 
 
 def cached_schedule(ttl_override: Optional[int] = None):
@@ -199,24 +234,9 @@ def cached_schedule(ttl_override: Optional[int] = None):
     Args:
         ttl_override: Optional TTL in seconds (uses default 30s if not provided)
     """
-    def decorator(func: Callable[..., T]) -> Callable[..., T]:
-        @wraps(func)
-        async def wrapper(self, *args, **kwargs) -> T:
-            cache_key = f"schedule:{_make_cache_key(*args, **kwargs)}"
-            
-            # Check cache
-            if cache_key in _schedule_cache:
-                return _schedule_cache[cache_key]
-            
-            # Fetch from API
-            result = await func(self, *args, **kwargs)
-            
-            # Store in cache
-            _schedule_cache[cache_key] = result
-            return result
-        
-        return wrapper
-    return decorator
+    return _cached(
+        "schedule", lambda *args, **kwargs: f"schedule:{_make_cache_key(*args, **kwargs)}"
+    )
 
 
 def cached_player(func: Callable[..., T]) -> Callable[..., T]:
@@ -225,18 +245,7 @@ def cached_player(func: Callable[..., T]) -> Callable[..., T]:
     
     10-minute TTL since player bios rarely change.
     """
-    @wraps(func)
-    async def wrapper(self, player_id: int, *args, **kwargs) -> T:
-        cache_key = f"player:{player_id}"
-        
-        if cache_key in _player_cache:
-            return _player_cache[cache_key]
-        
-        result = await func(self, player_id, *args, **kwargs)
-        _player_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached("player", lambda player_id, *_, **__: f"player:{player_id}")(func)
 
 
 def cached_player_stats(func: Callable[..., T]) -> Callable[..., T]:
@@ -245,18 +254,12 @@ def cached_player_stats(func: Callable[..., T]) -> Callable[..., T]:
     
     Includes season in cache key since stats differ by year.
     """
-    @wraps(func)
-    async def wrapper(self, player_id: int, season: int, *args, **kwargs) -> T:
-        cache_key = f"player_stats:{player_id}:{season}:{_make_cache_key(*args, **kwargs)}"
-        
-        if cache_key in _player_cache:
-            return _player_cache[cache_key]
-        
-        result = await func(self, player_id, season, *args, **kwargs)
-        _player_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached(
+        "player",
+        lambda player_id, season, *args, **kwargs: (
+            f"player_stats:{player_id}:{season}:{_make_cache_key(*args, **kwargs)}"
+        ),
+    )(func)
 
 
 def cached_batter_vs_pitcher(func: Callable[..., T]) -> Callable[..., T]:
@@ -266,18 +269,9 @@ def cached_batter_vs_pitcher(func: Callable[..., T]) -> Callable[..., T]:
     Career head-to-head totals only move when the two players actually
     face each other, so the 10-minute player TTL is generous here.
     """
-    @wraps(func)
-    async def wrapper(self, batter_id: int, pitcher_id: int, *args, **kwargs) -> T:
-        cache_key = f"h2h:{batter_id}:{pitcher_id}"
-
-        if cache_key in _player_cache:
-            return _player_cache[cache_key]
-
-        result = await func(self, batter_id, pitcher_id, *args, **kwargs)
-        _player_cache[cache_key] = result
-        return result
-
-    return wrapper
+    return _cached(
+        "player", lambda batter_id, pitcher_id, *_, **__: f"h2h:{batter_id}:{pitcher_id}"
+    )(func)
 
 
 def cached_platoon_splits(func: Callable[..., T]) -> Callable[..., T]:
@@ -287,18 +281,12 @@ def cached_platoon_splits(func: Callable[..., T]) -> Callable[..., T]:
     Season-long splits barely move game to game, so these share the
     10-minute player cache.
     """
-    @wraps(func)
-    async def wrapper(self, player_id: int, season: int, group: str = "hitting", *args, **kwargs) -> T:
-        cache_key = f"platoon:{player_id}:{season}:{group}"
-
-        if cache_key in _player_cache:
-            return _player_cache[cache_key]
-
-        result = await func(self, player_id, season, group, *args, **kwargs)
-        _player_cache[cache_key] = result
-        return result
-
-    return wrapper
+    return _cached(
+        "player",
+        lambda player_id, season, group="hitting", *_, **__: (
+            f"platoon:{player_id}:{season}:{group}"
+        ),
+    )(func)
 
 
 def cached_player_profile(func: Callable[..., T]) -> Callable[..., T]:
@@ -307,18 +295,7 @@ def cached_player_profile(func: Callable[..., T]) -> Callable[..., T]:
     
     10-minute TTL for full profile with career stats.
     """
-    @wraps(func)
-    async def wrapper(self, player_id: int, *args, **kwargs) -> T:
-        cache_key = f"player_profile:{player_id}"
-        
-        if cache_key in _player_cache:
-            return _player_cache[cache_key]
-        
-        result = await func(self, player_id, *args, **kwargs)
-        _player_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached("player", lambda player_id, *_, **__: f"player_profile:{player_id}")(func)
 
 
 def cached_player_gamelogs(func: Callable[..., T]) -> Callable[..., T]:
@@ -328,26 +305,12 @@ def cached_player_gamelogs(func: Callable[..., T]) -> Callable[..., T]:
     2-minute TTL because gamelogs include live game data that updates
     during games. Cache key includes player_id, season, month, and game_type.
     """
-    @wraps(func)
-    async def wrapper(
-        self,
-        player_id: int,
-        season: int,
-        month: Optional[int] = None,
-        game_type: str = "R",
-        *args,
-        **kwargs,
-    ) -> T:
-        cache_key = f"gamelogs:{player_id}:{season}:{month}:{game_type}"
-        
-        if cache_key in _gamelogs_cache:
-            return _gamelogs_cache[cache_key]
-        
-        result = await func(self, player_id, season, month, game_type, *args, **kwargs)
-        _gamelogs_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached(
+        "gamelogs",
+        lambda player_id, season, month=None, game_type="R", *_, **__: (
+            f"gamelogs:{player_id}:{season}:{month}:{game_type}"
+        ),
+    )(func)
 
 
 def cached_standings(func: Callable[..., T]) -> Callable[..., T]:
@@ -357,20 +320,12 @@ def cached_standings(func: Callable[..., T]) -> Callable[..., T]:
     5-minute TTL since standings only change after games complete.
     Cache key includes both year and view to handle different standings types.
     """
-    @wraps(func)
-    async def wrapper(self, year: int, view: Any = None, *args, **kwargs) -> T:
-        # Get view value - could be positional or keyword arg
-        view_key = str(view) if view else "division"
-        cache_key = f"standings:{year}:{view_key}"
-        
-        if cache_key in _standings_cache:
-            return _standings_cache[cache_key]
-        
-        result = await func(self, year, view, *args, **kwargs)
-        _standings_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached(
+        "standings",
+        lambda year, view=None, *_, **__: (
+            f"standings:{year}:{str(view) if view else 'division'}"
+        ),
+    )(func)
 
 
 def cached_team_info(func: Callable[..., T]) -> Callable[..., T]:
@@ -379,18 +334,9 @@ def cached_team_info(func: Callable[..., T]) -> Callable[..., T]:
     
     5-minute TTL since team info with standings rarely changes mid-game.
     """
-    @wraps(func)
-    async def wrapper(self, team_id: int, season: Optional[int] = None, *args, **kwargs) -> T:
-        cache_key = f"team_info:{team_id}:{season}"
-        
-        if cache_key in _teams_cache:
-            return _teams_cache[cache_key]
-        
-        result = await func(self, team_id, season, *args, **kwargs)
-        _teams_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached(
+        "teams", lambda team_id, season=None, *_, **__: f"team_info:{team_id}:{season}"
+    )(func)
 
 
 def cached_team_detail(func: Callable[..., T]) -> Callable[..., T]:
@@ -399,18 +345,7 @@ def cached_team_detail(func: Callable[..., T]) -> Callable[..., T]:
     
     5-minute TTL since team details (venue, league, division) rarely change.
     """
-    @wraps(func)
-    async def wrapper(self, team_id: int, *args, **kwargs) -> T:
-        cache_key = f"team_detail:{team_id}"
-        
-        if cache_key in _teams_cache:
-            return _teams_cache[cache_key]
-        
-        result = await func(self, team_id, *args, **kwargs)
-        _teams_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached("teams", lambda team_id, *_, **__: f"team_detail:{team_id}")(func)
 
 
 def cached_league_rates(func: Callable[..., T]) -> Callable[..., T]:
@@ -420,18 +355,7 @@ def cached_league_rates(func: Callable[..., T]) -> Callable[..., T]:
     These are aggregated from all 30 clubs, so they move by ten-thousandths
     over a full day. Sharing the 5-minute team TTL is conservative.
     """
-    @wraps(func)
-    async def wrapper(self, season: int, *args, **kwargs) -> T:
-        cache_key = f"league_rates:{season}"
-
-        if cache_key in _teams_cache:
-            return _teams_cache[cache_key]
-
-        result = await func(self, season, *args, **kwargs)
-        _teams_cache[cache_key] = result
-        return result
-
-    return wrapper
+    return _cached("teams", lambda season, *_, **__: f"league_rates:{season}")(func)
 
 
 def cached_team_leaders(func: Callable[..., T]) -> Callable[..., T]:
@@ -443,18 +367,9 @@ def cached_team_leaders(func: Callable[..., T]) -> Callable[..., T]:
     collapsing the burst of requests a single page makes, not holding the
     figures for hours.
     """
-    @wraps(func)
-    async def wrapper(self, team_id: int, season: int, *args, **kwargs) -> T:
-        cache_key = f"team_leaders:{team_id}:{season}"
-
-        if cache_key in _teams_cache:
-            return _teams_cache[cache_key]
-
-        result = await func(self, team_id, season, *args, **kwargs)
-        _teams_cache[cache_key] = result
-        return result
-
-    return wrapper
+    return _cached(
+        "teams", lambda team_id, season, *_, **__: f"team_leaders:{team_id}:{season}"
+    )(func)
 
 
 def cached_team_schedule(func: Callable[..., T]) -> Callable[..., T]:
@@ -463,18 +378,12 @@ def cached_team_schedule(func: Callable[..., T]) -> Callable[..., T]:
     
     2-minute TTL since schedules can update for postponements/changes.
     """
-    @wraps(func)
-    async def wrapper(self, team_id: int, *args, **kwargs) -> T:
-        cache_key = f"team_schedule:{team_id}:{_make_cache_key(*args, **kwargs)}"
-        
-        if cache_key in _teams_cache:
-            return _teams_cache[cache_key]
-        
-        result = await func(self, team_id, *args, **kwargs)
-        _teams_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached(
+        "teams",
+        lambda team_id, *args, **kwargs: (
+            f"team_schedule:{team_id}:{_make_cache_key(*args, **kwargs)}"
+        ),
+    )(func)
 
 
 def cached_team_roster(func: Callable[..., T]) -> Callable[..., T]:
@@ -483,18 +392,12 @@ def cached_team_roster(func: Callable[..., T]) -> Callable[..., T]:
     
     5-minute TTL since rosters don't change frequently.
     """
-    @wraps(func)
-    async def wrapper(self, team_id: int, *args, **kwargs) -> T:
-        cache_key = f"team_roster:{team_id}:{_make_cache_key(*args, **kwargs)}"
-        
-        if cache_key in _teams_cache:
-            return _teams_cache[cache_key]
-        
-        result = await func(self, team_id, *args, **kwargs)
-        _teams_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached(
+        "teams",
+        lambda team_id, *args, **kwargs: (
+            f"team_roster:{team_id}:{_make_cache_key(*args, **kwargs)}"
+        ),
+    )(func)
 
 
 def cached_team_coaches(func: Callable[..., T]) -> Callable[..., T]:
@@ -503,18 +406,7 @@ def cached_team_coaches(func: Callable[..., T]) -> Callable[..., T]:
     
     5-minute TTL since coaching staff rarely changes.
     """
-    @wraps(func)
-    async def wrapper(self, team_id: int, *args, **kwargs) -> T:
-        cache_key = f"team_coaches:{team_id}"
-        
-        if cache_key in _teams_cache:
-            return _teams_cache[cache_key]
-        
-        result = await func(self, team_id, *args, **kwargs)
-        _teams_cache[cache_key] = result
-        return result
-    
-    return wrapper
+    return _cached("teams", lambda team_id, *_, **__: f"team_coaches:{team_id}")(func)
 
 
 def cached_matchup_analysis(func: Callable[..., T]) -> Callable[..., T]:
@@ -524,18 +416,63 @@ def cached_matchup_analysis(func: Callable[..., T]) -> Callable[..., T]:
     30-minute TTL since AI analyses are expensive and player stats
     don't change within a game.
     """
-    @wraps(func)
-    async def wrapper(self, batter_id: int, pitcher_id: int, season: int, *args, **kwargs) -> T:
-        cache_key = f"matchup:{batter_id}:{pitcher_id}:{season}"
-        
-        if cache_key in _matchup_cache:
-            return _matchup_cache[cache_key]
-        
-        result = await func(self, batter_id, pitcher_id, season, *args, **kwargs)
-        _matchup_cache[cache_key] = result
-        return result
+    return _cached(
+        "matchup",
+        lambda batter_id, pitcher_id, season, *_, **__: (
+            f"matchup:{batter_id}:{pitcher_id}:{season}"
+        ),
+    )(func)
+
+
+# ----------------------------------------------------------------------------
+# Preview lookups that previously bypassed the cache
+# ----------------------------------------------------------------------------
+
+def cached_head_to_head_schedule(func: Callable[..., T]) -> Callable[..., T]:
+    """Season series between two clubs; it changes only when a meeting ends."""
+    return _cached(
+        "teams",
+        lambda team_id, opponent_id, season, time_zone="America/New_York", *_, **__: (
+            f"h2h_schedule:{team_id}:{opponent_id}:{season}:{time_zone}"
+        ),
+    )(func)
+
+
+def cached_pitcher_game_logs(func: Callable[..., T]) -> Callable[..., T]:
+    """
+    Game logs for a set of pitchers.
     
-    return wrapper
+    Ids are sorted for the key because callers build the list from a set, and
+    consumers index the response by pitcher id rather than by position.
+    """
+    return _cached(
+        "gamelogs",
+        lambda pitcher_ids, season, game_type="R", *_, **__: (
+            f"pitcher_gamelogs:{','.join(map(str, sorted(pitcher_ids)))}:{season}:{game_type}"
+        ),
+    )(func)
+
+
+def cached_game_schedule(func: Callable[..., T]) -> Callable[..., T]:
+    """One game's schedule entry; probable pitchers and lineups post hours before first pitch."""
+    return _cached("schedule", lambda game_pk, *_, **__: f"game_schedule:{game_pk}")(func)
+
+
+def cached_team_season_schedule(func: Callable[..., T]) -> Callable[..., T]:
+    """A club's whole-season schedule, used to find its most recent completed game."""
+    return _cached(
+        "schedule", lambda team_id, season, *_, **__: f"team_season_schedule:{team_id}:{season}"
+    )(func)
+
+
+def cached_final_boxscore(func: Callable[..., T]) -> Callable[..., T]:
+    """Boxscore of a completed game; callers must only pass games that are Final."""
+    return _cached("final_boxscore", lambda game_pk, *_, **__: f"final_boxscore:{game_pk}")(func)
+
+
+def cached_league_standings(func: Callable[..., T]) -> Callable[..., T]:
+    """League-wide regular-season standings from the Stats API (not the BDF view)."""
+    return _cached("standings", lambda season, *_, **__: f"league_standings:{season}")(func)
 
 
 # ============================================================================
@@ -716,59 +653,31 @@ def clear_gamelogs_cache(player_id: Optional[int] = None) -> int:
         cleared += 1
     
     return cleared
-    
-    for key in keys_to_delete:
-        del _matchup_cache[key]
-        cleared += 1
-    
-    return cleared
 
 
 def get_cache_stats() -> dict[str, Any]:
     """
-    Get cache statistics for monitoring.
-    
-    Returns dict with cache sizes and max sizes.
+    Size, limits, and hit/miss counters for every cache.
+
+    Counts only: no keys or cached values, so it is safe to expose for
+    monitoring. `hit_rate` is hits over all lookups; `coalesced` lookups also
+    avoided an upstream call by joining one already in flight.
     """
-    return {
-        "game_feed": {
-            "size": len(_game_feed_cache),
-            "maxsize": _game_feed_cache.maxsize,
-            "ttl": _game_feed_cache.ttl,
-        },
-        "game_feed_bytes": {
-            "size": len(_game_feed_bytes_cache),
-            "maxsize": _game_feed_bytes_cache.maxsize,
-            "ttl": _game_feed_bytes_cache.ttl,
-        },
-        "game_content": {
-            "size": len(_game_content_cache),
-            "maxsize": _game_content_cache.maxsize,
-            "ttl": _game_content_cache.ttl,
-        },
-        "schedule": {
-            "size": len(_schedule_cache),
-            "maxsize": _schedule_cache.maxsize,
-            "ttl": _schedule_cache.ttl,
-        },
-        "player": {
-            "size": len(_player_cache),
-            "maxsize": _player_cache.maxsize,
-            "ttl": _player_cache.ttl,
-        },
-        "teams": {
-            "size": len(_teams_cache),
-            "maxsize": _teams_cache.maxsize,
-            "ttl": _teams_cache.ttl,
-        },
-        "matchup": {
-            "size": len(_matchup_cache),
-            "maxsize": _matchup_cache.maxsize,
-            "ttl": _matchup_cache.ttl,
-        },
-        "gamelogs": {
-            "size": len(_gamelogs_cache),
-            "maxsize": _gamelogs_cache.maxsize,
-            "ttl": _gamelogs_cache.ttl,
-        },
-    }
+    stats: dict[str, Any] = {}
+    for name, cache in _REGIONS.items():
+        counters = _counters[name]
+        lookups = counters.hits + counters.misses + counters.coalesced
+        stats[name] = {
+            "size": len(cache),
+            "maxsize": cache.maxsize,
+            "ttl": cache.ttl,
+            **asdict(counters),
+            "hit_rate": round(counters.hits / lookups, 3) if lookups else None,
+        }
+    return stats
+
+
+def reset_cache_counters() -> None:
+    """Zero the hit/miss counters (tests and manual before/after measurements)."""
+    for name in _counters:
+        _counters[name] = _Counters()

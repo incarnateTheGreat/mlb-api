@@ -13,12 +13,16 @@ import asyncio
 import logging
 import sys
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings, is_production
 from app.database import init_db, close_db
 from app.middleware import CSRFMiddleware
+from app.middleware.ai_request_limits import AIRequestLimitsMiddleware
 from app.routers import (
     auth,
     games,
@@ -32,7 +36,10 @@ from app.routers import (
     teams,
 )
 from app.services import db_metrics, push_service
+from app.services.memory_cache import get_cache_stats
+from app.services.rag_service import get_rag_service
 from app.services.scoring_watcher import run_scoring_watcher
+from app.services.vector_index import start_vector_index
 
 logger = logging.getLogger(__name__)
 
@@ -111,15 +118,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             "Scoring watcher disabled: VAPID keys are not configured."
         )
 
+    # Builds in the background so a model download never delays startup.
+    vector_task = start_vector_index(settings, get_rag_service())
+
     yield
 
     # Shutdown
-    if watcher_task is not None:
-        watcher_task.cancel()
+    for task in (watcher_task, vector_task):
+        if task is None:
+            continue
+        task.cancel()
 
         # The watcher re-raises CancelledError to stop; that's expected here.
         with suppress(asyncio.CancelledError):
-            await watcher_task
+            await task
 
     await close_db()
 
@@ -130,6 +142,14 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # Pydantic's default error details include the offending input (possibly credentials).
+    if request.url.path.startswith("/analysis/"):
+        return JSONResponse(status_code=422, content={"detail": {"code": "invalid_ai_request"}})
+    return await request_validation_exception_handler(request, exc)
 
 # CORS configuration — allow your React Router frontend.
 # Credentials are sent cross-origin, so the origin list must stay an explicit
@@ -156,6 +176,9 @@ app.add_middleware(
 # CSRF protection middleware
 # Validates X-CSRF-Token header matches csrf_token cookie on mutative requests
 app.add_middleware(CSRFMiddleware)
+
+# Starlette's last registered middleware runs first, before CSRF reads the body.
+app.add_middleware(AIRequestLimitsMiddleware)
 
 # Register routers (like Express Router or Remix route modules)
 app.include_router(auth.router)  # No prefix, routes are /auth/*
@@ -191,6 +214,61 @@ async def health_check():
             "estimatedCuHours": round(usage.cu_hours, 3),
         },
     }
+
+
+@app.get("/health/cache", responses={404: {"description": "Cache stats disabled"}})
+async def cache_health():
+    """Per-cache size, limits, and hit/miss counters since startup.
+
+    Counts only: no cache keys or cached data. Always available locally; on
+    Railway only when CACHE_STATS_ENABLED is set.
+    """
+    settings = get_settings()
+    if settings.railway_environment is not None and not settings.cache_stats_enabled:
+        raise HTTPException(status_code=404, detail={"code": "cache_stats_disabled"})
+    return {"caches": get_cache_stats()}
+
+
+def _ranking(hits) -> list[dict] | None:
+    if hits is None:
+        return None
+    return [
+        {"rank": rank, "chunk_id": hit.chunk_id, "source_id": hit.source_id,
+         "section": hit.section, "url": hit.url, "score": round(hit.score, 4), "text": hit.text}
+        for rank, hit in enumerate(hits, 1)
+    ]
+
+
+@app.get("/health/retrieval", responses={404: {"description": "Retrieval debug disabled"}})
+async def retrieval_health(
+    q: str | None = Query(default=None, min_length=1, max_length=300,
+                          description="Optional question to rank with every method"),
+):
+    """Retrieval mode and vector index state; with `q`, each method's top passages.
+
+    Returns public corpus passages only. Always available locally; on Railway
+    only when RETRIEVAL_DEBUG_ENABLED is set.
+    """
+    settings = get_settings()
+    if settings.railway_environment is not None and not settings.retrieval_debug_enabled:
+        raise HTTPException(status_code=404, detail={"code": "retrieval_debug_disabled"})
+    rag = get_rag_service()
+    rag.ensure_ingested()
+    index = rag.vector_index
+    body: dict = {
+        "mode": settings.rag_retrieval_mode,
+        "corpus_passages": len(rag._chunks),
+        "index": index.status() if index is not None else {"state": "disabled"},
+    }
+    if q is not None:
+        try:
+            rankings = await rag.compare(q)
+        except Exception as exc:
+            logger.warning("Retrieval comparison failed (%s)", type(exc).__name__)
+            raise HTTPException(status_code=503, detail={"code": "retrieval_comparison_failed"})
+        body["query"] = q
+        body["rankings"] = {method: _ranking(hits) for method, hits in rankings.items()}
+    return body
 
 
 @app.get("/")

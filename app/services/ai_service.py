@@ -6,43 +6,89 @@ just Python syntax. Key pattern: we structure prompts carefully to get
 consistent, parseable JSON output that matches our Pydantic models.
 """
 
+import hashlib
 import json
+import logging
 import time
+import traceback
+from pathlib import Path
 from typing import Optional
 
-import anthropic
+from cachetools import TTLCache
 
 from app.config import get_settings
+from app.constants import DEFAULT_ANTHROPIC_MODEL
 from app.models.game import GameBoxscore, GameSummary, TopPerformer
 from app.models.analysis import MatchupAnalysis, AIGenerationMetadata
+from app.services.copilot_diagnostics import exception_metadata
+from app.services.llm_gateway import Generation, LLMGateway, LLMUnavailable
+
+logger = logging.getLogger(__name__)
+
+# Long-form recaps need more time than the copilot's interactive budget.
+GENERATION_TIMEOUT_MS = 30000
+
+# Model-written matchup text keyed by the exact prompt. Same prompt means same
+# facts, so the text is still accurate; any change in the numbers changes the
+# key. In memory only: no database space, cleared on restart.
+_matchup_texts: TTLCache = TTLCache(maxsize=512, ttl=24 * 60 * 60)
 
 
 class AIService:
     """
     Service for AI-powered content generation using Claude.
     
-    This wraps the Anthropic client and provides domain-specific
-    methods for generating MLB-related content.
+    Every call goes through the async LLM gateway: verified TLS, bounded retries,
+    model fallback, and a client that is closed when the call finishes.
     """
     
     def __init__(self) -> None:
-        self._api_key = get_settings().anthropic_api_key
-        self.client: Optional[anthropic.Anthropic] = None
-        self.model = "claude-sonnet-4-20250514"
+        self.settings = get_settings()
+        self.model = self.settings.copilot_model or DEFAULT_ANTHROPIC_MODEL
 
-    def _get_client(self) -> anthropic.Anthropic:
-        """Build Anthropic client on first use so non-AI routes can initialize."""
-        if self.client is None:
-            if not self._api_key:
-                raise ValueError("ANTHROPIC_API_KEY is required to use AIService")
-            self.client = anthropic.Anthropic(api_key=self._api_key)
-        return self.client
+    async def _complete(self, prompt: str, max_tokens: int) -> Generation:
+        """Raise LLMUnavailable with a safe code; provider error text never reaches callers."""
+        diagnostics: dict = {}
+        try:
+            async with LLMGateway(self.settings, timeout_ms=GENERATION_TIMEOUT_MS) as llm:
+                generation = await llm.generate(
+                    prompt, system=None, max_tokens=max_tokens,
+                    models=[self.model, self.settings.copilot_fallback_model],
+                    retries=self.settings.copilot_model_retries,
+                    backoff_ms=self.settings.copilot_model_retry_backoff_ms,
+                    diagnostics=diagnostics,
+                )
+        except LLMUnavailable:
+            raise
+        except Exception as exc:
+            diagnostics.update(exception_metadata(exc))
+            # Where it failed (file:line:function) carries no prompt or provider content.
+            frames = traceback.extract_tb(exc.__traceback__)
+            if frames:
+                frame = frames[-1]
+                diagnostics["error_location"] = f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
+            logger.warning("AI generation failed diagnostics=%s", json.dumps(diagnostics, sort_keys=True))
+            raise LLMUnavailable("generation_failed") from None
+        if generation.truncated:
+            # Truncated JSON parses to empty fields that would otherwise be cached.
+            raise LLMUnavailable("truncated_output")
+        return generation
+
+    @staticmethod
+    def _metadata(generation: Generation, start_time: float) -> AIGenerationMetadata:
+        return AIGenerationMetadata(
+            model=generation.model,
+            tokens_used=generation.total_tokens,
+            tokens_input=generation.input_tokens,
+            tokens_output=generation.output_tokens,
+            generation_time_ms=int((time.time() - start_time) * 1000),
+            cached=False,
+        )
     
     async def generate_game_summary(
         self,
         boxscore: GameBoxscore,
         max_tokens: int = 1024,
-        temperature: float = 0.7,
     ) -> tuple[GameSummary, AIGenerationMetadata]:
         """
         Generate an AI-powered game summary from boxscore data.
@@ -63,38 +109,16 @@ Respond with a JSON object containing:
 - "headline": A punchy, engaging headline (10-15 words max)
 - "summary": A 2-3 paragraph game recap in an engaging sportswriter style
 - "key_moments": An array of 3-5 pivotal moments from the game
-- "player_of_the_game": Object with "player_id", "player_name", "position", "stat_line" for the standout player (or null if unclear)
+- "player_of_the_game": Object with "player_name" (exactly as listed under top performers) for the standout player (or null if unclear)
 
 IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
 
-        # Note: The Anthropic Python SDK's create() is synchronous, but we
-        # can wrap it for our async context. For true async, you'd use
-        # anthropic.AsyncAnthropic (similar to axios vs fetch patterns).
-        message = self._get_client().messages.create(
-            model=self.model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            messages=[
-                {"role": "user", "content": prompt}
-            ],
-        )
-        
-        generation_time_ms = int((time.time() - start_time) * 1000)
+        generation = await self._complete(prompt, max_tokens)
         
         # Parse the response
-        response_text = message.content[0].text
-        parsed = self._parse_json_response(response_text)
+        parsed = self._parse_json_response(generation.text)
         
-        # Build the GameSummary
-        player_of_game = None
-        if parsed.get("player_of_the_game"):
-            potg = parsed["player_of_the_game"]
-            player_of_game = TopPerformer(
-                player_id=potg.get("player_id", 0),
-                player_name=potg.get("player_name", "Unknown"),
-                position=potg.get("position", ""),
-                stat_line=potg.get("stat_line", ""),
-            )
+        player_of_game = self._resolve_player_of_game(parsed.get("player_of_the_game"), boxscore)
         
         summary = GameSummary(
             game_id=boxscore.game_id,
@@ -109,14 +133,18 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
             cached=False,
         )
         
-        metadata = AIGenerationMetadata(
-            model=self.model,
-            tokens_used=message.usage.input_tokens + message.usage.output_tokens,
-            generation_time_ms=generation_time_ms,
-            cached=False,
-        )
-        
-        return summary, metadata
+        return summary, self._metadata(generation, start_time)
+
+    @staticmethod
+    def _resolve_player_of_game(raw: object, boxscore: GameBoxscore) -> Optional[TopPerformer]:
+        """Map the model's pick to a real boxscore performer; IDs and stat lines are never model-invented."""
+        if not isinstance(raw, dict):
+            return None
+        name = str(raw.get("player_name") or "").strip().casefold()
+        for performer in boxscore.top_performers:
+            if performer.player_name.casefold() == name:
+                return performer
+        return None
     
     async def generate_matchup_analysis(
         self,
@@ -130,7 +158,6 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
         matchup_facts: Optional[str] = None,
         computed_confidence: Optional[float] = None,
         max_tokens: int = 1024,
-        temperature: float = 0.7,
     ) -> tuple[MatchupAnalysis, AIGenerationMetadata]:
         """
         Generate AI-powered batter vs pitcher matchup analysis.
@@ -176,16 +203,21 @@ Respond with a JSON object containing:
 
 IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
 
-        message = self._get_client().messages.create(
-            model=self.model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        
-        generation_time_ms = int((time.time() - start_time) * 1000)
-        
-        parsed = self._parse_json_response(message.content[0].text)
+        key = hashlib.sha256(f"{self.model}\n{prompt}".encode()).hexdigest()
+        saved = _matchup_texts.get(key)
+        if saved is not None:
+            parsed, model = saved
+            metadata = AIGenerationMetadata(
+                model=model, tokens_used=0, generation_time_ms=int((time.time() - start_time) * 1000),
+                cached=True,
+            )
+        else:
+            generation = await self._complete(prompt, max_tokens)
+            parsed = self._parse_json_response(generation.text)
+            if parsed.get("analysis"):
+                # Unparseable or empty output is not reused; the next request tries again.
+                _matchup_texts[key] = (parsed, generation.model)
+            metadata = self._metadata(generation, start_time)
         
         # Extract historical stats if available
         hist = historical_matchup or {}
@@ -215,13 +247,6 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
             prediction=parsed.get("prediction", ""),
         )
         
-        metadata = AIGenerationMetadata(
-            model=self.model,
-            tokens_used=message.usage.input_tokens + message.usage.output_tokens,
-            generation_time_ms=generation_time_ms,
-            cached=False,
-        )
-        
         return analysis, metadata
     
     async def generate_scouting_report(
@@ -231,7 +256,6 @@ IMPORTANT: Return ONLY valid JSON, no markdown code blocks or extra text."""
         batting_stats: Optional[dict] = None,
         pitching_stats: Optional[dict] = None,
         max_tokens: int = 1024,
-        temperature: float = 0.7,
     ) -> tuple[str, AIGenerationMetadata]:
         """Generate an AI-powered scouting report for a player."""
         start_time = time.time()
@@ -256,23 +280,9 @@ Write a 3-4 paragraph scouting report covering:
 
 Write in a professional scouting report style. Be specific and analytical."""
 
-        message = self._get_client().messages.create(
-            model=self.model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        generation = await self._complete(prompt, max_tokens)
         
-        generation_time_ms = int((time.time() - start_time) * 1000)
-        
-        metadata = AIGenerationMetadata(
-            model=self.model,
-            tokens_used=message.usage.input_tokens + message.usage.output_tokens,
-            generation_time_ms=generation_time_ms,
-            cached=False,
-        )
-        
-        return message.content[0].text, metadata
+        return generation.text, self._metadata(generation, start_time)
     
     def _format_boxscore_for_prompt(self, boxscore: GameBoxscore) -> str:
         """Format boxscore data into a readable prompt section."""

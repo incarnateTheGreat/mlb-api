@@ -21,6 +21,7 @@ import datetime
 import socket
 import ssl
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -183,6 +184,62 @@ def test_a_self_signed_certificate_is_rejected(tmp_path):
     finally:
         listener.close()
         thread.join(timeout=5)
+
+
+def test_concurrent_handshakes_never_downgrade_the_shared_context(tmp_path):
+    """
+    The shared context must stay verifying under concurrent handshakes.
+
+    truststore < 0.10.5 on macOS/Windows saved and restored ``verify_mode``
+    around each handshake without holding a lock for the whole handshake. Two
+    overlapping handshakes could each "restore" the other's temporary
+    ``CERT_NONE``, leaving the cached context permanently unverified: every
+    later connection then accepted any certificate. Sequential tests cannot
+    see this, so this one handshakes from several threads at once.
+    """
+    cert_path, key_path = _self_signed_cert(tmp_path)
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(cert_path, key_path)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(64)
+    port = listener.getsockname()[1]
+
+    def handle(conn):
+        try:
+            with conn, server_ctx.wrap_socket(conn, server_side=True) as tls:
+                tls.recv(1024)
+                tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        except OSError:
+            pass
+
+    def serve():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=handle, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+
+    def attempt(_):
+        try:
+            with httpx.Client(verify=get_ssl_context(), timeout=10.0) as client:
+                client.get(f"https://localhost:{port}/")
+            return "accepted"
+        except httpx.ConnectError:
+            return "rejected"
+
+    try:
+        with ThreadPoolExecutor(8) as pool:
+            results = list(pool.map(attempt, range(80)))
+    finally:
+        listener.close()
+
+    assert results.count("accepted") == 0
+    assert get_ssl_context().verify_mode == ssl.CERT_REQUIRED
+    assert get_ssl_context().check_hostname
 
 
 def test_the_rejection_test_can_actually_fail(tmp_path):

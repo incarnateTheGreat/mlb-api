@@ -15,10 +15,15 @@ from app.models.game import (
     TeamInfo,
     TopPerformer,
 )
-from app.services.memory_cache import cached_game_feed
+from app.services.memory_cache import cached_final_boxscore, cached_game_feed
 
 class GamesMixin:
     """Mixin providing game-related API methods."""
+
+    @cached_final_boxscore
+    async def get_final_boxscore_raw(self, game_pk: int) -> dict[str, Any]:
+        """Raw boxscore of a completed game. Only pass Final games: it is cached for an hour."""
+        return await self._get(f"/game/{game_pk}/boxscore", params={})
     
     @cached_game_feed
     async def get_game_feed(self, game_id: int) -> dict[str, Any]:

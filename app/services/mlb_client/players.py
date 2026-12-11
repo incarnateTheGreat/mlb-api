@@ -90,6 +90,16 @@ class PlayersMixin:
         
         return splits[0].get("stat", {})
 
+    async def get_hitting_season_evidence(self, player_id: int, season: int) -> dict[str, Any]:
+        """Preserve split identity/scope metadata; comparison tool owns caching.
+
+        Do not reuse get_player_stats: it discards metadata and takes the first split.
+        This request is fixed to MLB regular-season hitting, with no caller URLs.
+        """
+        return await self._get(f"/people/{player_id}/stats", params={
+            "stats": "season", "season": season, "group": "hitting", "gameType": "R", "sportIds": 1,
+        })
+
     @cached_batter_vs_pitcher
     async def get_batter_vs_pitcher(
         self,
