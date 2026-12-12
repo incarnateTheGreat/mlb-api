@@ -1,0 +1,3729 @@
+{
+  "components": {
+    "schemas": {
+      "AllStarGameItem": {
+        "description": "Minimal All-Star game row for frontend listing pages.",
+        "properties": {
+          "gamePk": {
+            "title": "Gamepk",
+            "type": "integer"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "officialDate": {
+            "title": "Officialdate",
+            "type": "string"
+          },
+          "pitchers": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pitchers"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gamePk",
+          "officialDate",
+          "result"
+        ],
+        "title": "AllStarGameItem",
+        "type": "object"
+      },
+      "AllStarGamesResponse": {
+        "description": "All-Star games list response.",
+        "properties": {
+          "games": {
+            "items": {
+              "$ref": "#/components/schemas/AllStarGameItem"
+            },
+            "title": "Games",
+            "type": "array"
+          }
+        },
+        "title": "AllStarGamesResponse",
+        "type": "object"
+      },
+      "AnalysisRequest": {
+        "description": "Request body for custom analysis generation.",
+        "properties": {
+          "context": {
+            "title": "Context",
+            "type": "string"
+          },
+          "max_tokens": {
+            "default": 1024,
+            "title": "Max Tokens",
+            "type": "integer"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "temperature": {
+            "default": 0.7,
+            "title": "Temperature",
+            "type": "number"
+          }
+        },
+        "required": [
+          "context",
+          "question"
+        ],
+        "title": "AnalysisRequest",
+        "type": "object"
+      },
+      "AnalysisResponse": {
+        "description": "Response from analysis endpoint.",
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "generation_time_ms": {
+            "title": "Generation Time Ms",
+            "type": "integer"
+          },
+          "tokens_used": {
+            "title": "Tokens Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "answer",
+          "tokens_used",
+          "generation_time_ms"
+        ],
+        "title": "AnalysisResponse",
+        "type": "object"
+      },
+      "DailyScheduleResponseContract": {
+        "additionalProperties": true,
+        "properties": {
+          "ALGames": {
+            "items": {},
+            "title": "Algames",
+            "type": "array"
+          },
+          "NLGames": {
+            "items": {},
+            "title": "Nlgames",
+            "type": "array"
+          },
+          "WBCGames": {
+            "items": {},
+            "title": "Wbcgames",
+            "type": "array"
+          },
+          "completedGames": {
+            "title": "Completedgames",
+            "type": "integer"
+          },
+          "isPostSeason": {
+            "title": "Ispostseason",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ALGames",
+          "NLGames",
+          "WBCGames",
+          "isPostSeason",
+          "completedGames"
+        ],
+        "title": "DailyScheduleResponseContract",
+        "type": "object"
+      },
+      "GameArticle": {
+        "description": "Article content (recap or related).",
+        "properties": {
+          "blurb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blurb"
+          },
+          "content_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Date"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "title": "GameArticle",
+        "type": "object"
+      },
+      "GameBoxscore": {
+        "description": "Full boxscore data from the MLB Stats API.\nThis is the raw data we'll use to generate AI summaries.",
+        "properties": {
+          "away": {
+            "$ref": "#/components/schemas/GameScore"
+          },
+          "game_date": {
+            "format": "date-time",
+            "title": "Game Date",
+            "type": "string"
+          },
+          "game_id": {
+            "title": "Game Id",
+            "type": "integer"
+          },
+          "home": {
+            "$ref": "#/components/schemas/GameScore"
+          },
+          "inning_scores": {
+            "additionalProperties": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Inning Scores",
+            "type": "object"
+          },
+          "losing_pitcher": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pitcher"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "save_pitcher": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pitcher"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/GameStatus"
+          },
+          "top_performers": {
+            "items": {
+              "$ref": "#/components/schemas/TopPerformer"
+            },
+            "title": "Top Performers",
+            "type": "array"
+          },
+          "winning_pitcher": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pitcher"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "game_id",
+          "game_date",
+          "status",
+          "home",
+          "away"
+        ],
+        "title": "GameBoxscore",
+        "type": "object"
+      },
+      "GameContent": {
+        "description": "Rich content for a game from MLB's GraphQL API.\nIncludes videos, recap articles, and related articles.",
+        "properties": {
+          "recap_article": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameArticle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "related_articles": {
+            "items": {
+              "$ref": "#/components/schemas/GameArticle"
+            },
+            "title": "Related Articles",
+            "type": "array"
+          },
+          "videoContent": {
+            "items": {
+              "$ref": "#/components/schemas/GameVideo"
+            },
+            "title": "Videocontent",
+            "type": "array"
+          }
+        },
+        "title": "GameContent",
+        "type": "object"
+      },
+      "GameLogGame": {
+        "description": "Game reference in game log.",
+        "properties": {
+          "gamePk": {
+            "title": "Gamepk",
+            "type": "integer"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gamePk",
+          "link"
+        ],
+        "title": "GameLogGame",
+        "type": "object"
+      },
+      "GameLogSplit": {
+        "description": "Individual game log entry.",
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "game": {
+            "$ref": "#/components/schemas/GameLogGame"
+          },
+          "isGameOver": {
+            "title": "Isgameover",
+            "type": "boolean"
+          },
+          "isHome": {
+            "title": "Ishome",
+            "type": "boolean"
+          },
+          "isWin": {
+            "title": "Iswin",
+            "type": "boolean"
+          },
+          "opponent": {
+            "$ref": "#/components/schemas/GameLogTeam"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          },
+          "stat": {
+            "additionalProperties": true,
+            "title": "Stat",
+            "type": "object"
+          },
+          "team": {
+            "$ref": "#/components/schemas/GameLogTeam"
+          }
+        },
+        "required": [
+          "season",
+          "stat",
+          "team",
+          "opponent",
+          "date",
+          "isHome",
+          "isWin",
+          "isGameOver",
+          "game"
+        ],
+        "title": "GameLogSplit",
+        "type": "object"
+      },
+      "GameLogTeam": {
+        "description": "Team reference in game log.",
+        "properties": {
+          "abbreviation": {
+            "title": "Abbreviation",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "abbreviation",
+          "link"
+        ],
+        "title": "GameLogTeam",
+        "type": "object"
+      },
+      "GameLogsResponse": {
+        "description": "Response for player game logs.",
+        "properties": {
+          "hittingSplits": {
+            "items": {
+              "$ref": "#/components/schemas/GameLogSplit"
+            },
+            "title": "Hittingsplits",
+            "type": "array"
+          },
+          "pitchingSplits": {
+            "items": {
+              "$ref": "#/components/schemas/GameLogSplit"
+            },
+            "title": "Pitchingsplits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hittingSplits",
+          "pitchingSplits"
+        ],
+        "title": "GameLogsResponse",
+        "type": "object"
+      },
+      "GameScore": {
+        "description": "Score information for a team in a game.",
+        "properties": {
+          "errors": {
+            "minimum": 0.0,
+            "title": "Errors",
+            "type": "integer"
+          },
+          "hits": {
+            "minimum": 0.0,
+            "title": "Hits",
+            "type": "integer"
+          },
+          "runs": {
+            "minimum": 0.0,
+            "title": "Runs",
+            "type": "integer"
+          },
+          "team": {
+            "$ref": "#/components/schemas/TeamInfo"
+          }
+        },
+        "required": [
+          "team",
+          "runs",
+          "hits",
+          "errors"
+        ],
+        "title": "GameScore",
+        "type": "object"
+      },
+      "GameStatus": {
+        "description": "Game status information.",
+        "properties": {
+          "abstract_state": {
+            "title": "Abstract State",
+            "type": "string"
+          },
+          "detailed_state": {
+            "title": "Detailed State",
+            "type": "string"
+          },
+          "status_code": {
+            "title": "Status Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "abstract_state",
+          "detailed_state",
+          "status_code"
+        ],
+        "title": "GameStatus",
+        "type": "object"
+      },
+      "GameSummary": {
+        "description": "Enriched game summary with AI-generated content.\nThis is what we return to the Remix frontend.",
+        "properties": {
+          "away": {
+            "$ref": "#/components/schemas/GameScore"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "game_date": {
+            "format": "date-time",
+            "title": "Game Date",
+            "type": "string"
+          },
+          "game_id": {
+            "title": "Game Id",
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "headline": {
+            "description": "Short, punchy headline for the game",
+            "title": "Headline",
+            "type": "string"
+          },
+          "home": {
+            "$ref": "#/components/schemas/GameScore"
+          },
+          "key_moments": {
+            "description": "List of pivotal moments in the game",
+            "items": {
+              "type": "string"
+            },
+            "title": "Key Moments",
+            "type": "array"
+          },
+          "player_of_the_game": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopPerformer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/GameStatus"
+          },
+          "summary": {
+            "description": "2-3 paragraph game recap",
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "game_id",
+          "game_date",
+          "status",
+          "home",
+          "away",
+          "headline",
+          "summary"
+        ],
+        "title": "GameSummary",
+        "type": "object"
+      },
+      "GameVideo": {
+        "description": "Video highlight from MLB content.",
+        "properties": {
+          "blurb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blurb"
+          },
+          "content_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Date"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration"
+          },
+          "guid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guid"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "playbacks": {
+            "items": {
+              "$ref": "#/components/schemas/VideoPlayback"
+            },
+            "title": "Playbacks",
+            "type": "array"
+          },
+          "preferred_playback_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Playback Url"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/VideoTag"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "title": "GameVideo",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Pitcher": {
+        "description": "Pitcher summary for game lines.",
+        "properties": {
+          "earned_runs": {
+            "title": "Earned Runs",
+            "type": "integer"
+          },
+          "era": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Era"
+          },
+          "hits": {
+            "title": "Hits",
+            "type": "integer"
+          },
+          "home_runs": {
+            "title": "Home Runs",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "innings_pitched": {
+            "title": "Innings Pitched",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "strikeouts": {
+            "title": "Strikeouts",
+            "type": "integer"
+          },
+          "walks": {
+            "title": "Walks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "innings_pitched",
+          "hits",
+          "runs",
+          "earned_runs",
+          "walks",
+          "strikeouts",
+          "home_runs"
+        ],
+        "title": "Pitcher",
+        "type": "object"
+      },
+      "PlayerBio": {
+        "description": "Basic player biographical information.",
+        "properties": {
+          "bat_side": {
+            "title": "Bat Side",
+            "type": "string"
+          },
+          "birth_city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birth City"
+          },
+          "birth_country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birth Country"
+          },
+          "birth_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birth Date"
+          },
+          "current_team_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Team Id"
+          },
+          "current_team_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Team Name"
+          },
+          "first_name": {
+            "title": "First Name",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_name": {
+            "title": "Last Name",
+            "type": "string"
+          },
+          "pitch_hand": {
+            "title": "Pitch Hand",
+            "type": "string"
+          },
+          "primary_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Number"
+          },
+          "primary_position": {
+            "title": "Primary Position",
+            "type": "string"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight"
+          }
+        },
+        "required": [
+          "id",
+          "full_name",
+          "first_name",
+          "last_name",
+          "primary_position",
+          "bat_side",
+          "pitch_hand"
+        ],
+        "title": "PlayerBio",
+        "type": "object"
+      },
+      "PostseasonBracket": {
+        "additionalProperties": false,
+        "properties": {
+          "champion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostseasonTeam"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fetchedAt": {
+            "title": "Fetchedat",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/PostseasonFormat"
+          },
+          "hasLiveGames": {
+            "default": false,
+            "title": "Haslivegames",
+            "type": "boolean"
+          },
+          "leagues": {
+            "items": {
+              "$ref": "#/components/schemas/PostseasonLeagueMetadata"
+            },
+            "title": "Leagues",
+            "type": "array"
+          },
+          "notices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "qualifiers": {
+            "items": {
+              "$ref": "#/components/schemas/PostseasonQualifier"
+            },
+            "title": "Qualifiers",
+            "type": "array"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/PostseasonSeries"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "pending",
+              "partial",
+              "unavailable",
+              "none"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "year": {
+            "minimum": 1903.0,
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "leagues",
+          "format",
+          "series",
+          "state",
+          "fetchedAt"
+        ],
+        "title": "PostseasonBracket",
+        "type": "object"
+      },
+      "PostseasonFormat": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "noPostseason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nopostseason"
+          },
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/PostseasonRoundFormat"
+            },
+            "title": "Rounds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "description",
+          "rounds"
+        ],
+        "title": "PostseasonFormat",
+        "type": "object"
+      },
+      "PostseasonGame": {
+        "additionalProperties": false,
+        "properties": {
+          "away": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostseasonTeam"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "awayScore": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awayscore"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "final": {
+            "title": "Final",
+            "type": "boolean"
+          },
+          "hasGameFeed": {
+            "title": "Hasgamefeed",
+            "type": "boolean"
+          },
+          "home": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostseasonTeam"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "homeScore": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homescore"
+          },
+          "id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "ifNecessary": {
+            "title": "Ifnecessary",
+            "type": "boolean"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "number": {
+            "minimum": 0.0,
+            "title": "Number",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tie": {
+            "title": "Tie",
+            "type": "boolean"
+          },
+          "winnerId": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winnerid"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "date",
+          "away",
+          "home",
+          "awayScore",
+          "homeScore",
+          "status",
+          "final",
+          "live",
+          "tie",
+          "winnerId",
+          "ifNecessary",
+          "hasGameFeed"
+        ],
+        "title": "PostseasonGame",
+        "type": "object"
+      },
+      "PostseasonLeagueMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "abbreviation": {
+            "enum": [
+              "AL",
+              "NL"
+            ],
+            "title": "Abbreviation",
+            "type": "string"
+          },
+          "id": {
+            "enum": [
+              103,
+              104
+            ],
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "abbreviation",
+          "name"
+        ],
+        "title": "PostseasonLeagueMetadata",
+        "type": "object"
+      },
+      "PostseasonQualifier": {
+        "additionalProperties": false,
+        "properties": {
+          "league": {
+            "enum": [
+              "AL",
+              "NL"
+            ],
+            "title": "League",
+            "type": "string"
+          },
+          "team": {
+            "$ref": "#/components/schemas/PostseasonTeam"
+          }
+        },
+        "required": [
+          "league",
+          "team"
+        ],
+        "title": "PostseasonQualifier",
+        "type": "object"
+      },
+      "PostseasonRoundFormat": {
+        "additionalProperties": false,
+        "properties": {
+          "bestOf": {
+            "exclusiveMinimum": 0.0,
+            "title": "Bestof",
+            "type": "integer"
+          },
+          "perLeague": {
+            "minimum": 0.0,
+            "title": "Perleague",
+            "type": "integer"
+          },
+          "round": {
+            "enum": [
+              "F",
+              "D",
+              "L",
+              "W"
+            ],
+            "title": "Round",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "round",
+          "title",
+          "perLeague",
+          "bestOf"
+        ],
+        "title": "PostseasonRoundFormat",
+        "type": "object"
+      },
+      "PostseasonSeries": {
+        "additionalProperties": false,
+        "properties": {
+          "bestOf": {
+            "exclusiveMinimum": 0.0,
+            "title": "Bestof",
+            "type": "integer"
+          },
+          "games": {
+            "items": {
+              "$ref": "#/components/schemas/PostseasonGame"
+            },
+            "title": "Games",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "league": {
+            "anyOf": [
+              {
+                "enum": [
+                  "AL",
+                  "NL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "League"
+          },
+          "nextSeriesId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextseriesid"
+          },
+          "placeholder": {
+            "default": true,
+            "title": "Placeholder",
+            "type": "boolean"
+          },
+          "round": {
+            "enum": [
+              "F",
+              "D",
+              "L",
+              "W"
+            ],
+            "title": "Round",
+            "type": "string"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/PostseasonTeam"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "winnerId": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winnerid"
+          },
+          "wins": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Wins",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "round",
+          "league",
+          "title",
+          "bestOf"
+        ],
+        "title": "PostseasonSeries",
+        "type": "object"
+      },
+      "PostseasonTeam": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PostseasonTeam",
+        "type": "object"
+      },
+      "RotateRequest": {
+        "description": "A browser reporting that its push address has changed.\n\nSent by the service worker from `pushsubscriptionchange`, which can fire\nwhile the app is closed - so this carries no game: every row for the old\naddress moves, whichever games they belong to.",
+        "properties": {
+          "old_endpoint": {
+            "title": "Old Endpoint",
+            "type": "string"
+          },
+          "subscription": {
+            "$ref": "#/components/schemas/SubscriptionPayload"
+          }
+        },
+        "required": [
+          "old_endpoint",
+          "subscription"
+        ],
+        "title": "RotateRequest",
+        "type": "object"
+      },
+      "ScheduleDateEntry": {
+        "additionalProperties": true,
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "games": {
+            "items": {},
+            "title": "Games",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "games"
+        ],
+        "title": "ScheduleDateEntry",
+        "type": "object"
+      },
+      "ScheduleRangeResponseContract": {
+        "additionalProperties": true,
+        "properties": {
+          "dates": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleDateEntry"
+            },
+            "title": "Dates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dates"
+        ],
+        "title": "ScheduleRangeResponseContract",
+        "type": "object"
+      },
+      "ScheduleRawResponseContract": {
+        "additionalProperties": true,
+        "properties": {
+          "dates": {
+            "items": {},
+            "title": "Dates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dates"
+        ],
+        "title": "ScheduleRawResponseContract",
+        "type": "object"
+      },
+      "SearchResult": {
+        "description": "A single player or team match returned to the client.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "imageUrl": {
+            "title": "Imageurl",
+            "type": "string"
+          },
+          "lastSeason": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastseason"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "teamName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teamname"
+          },
+          "type": {
+            "enum": [
+              "player",
+              "team"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name",
+          "imageUrl",
+          "score"
+        ],
+        "title": "SearchResult",
+        "type": "object"
+      },
+      "StandingsResponseContract": {
+        "additionalProperties": true,
+        "properties": {
+          "lastUpdated": {
+            "title": "Lastupdated",
+            "type": "string"
+          },
+          "standingsData": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "items": {},
+                "type": "array"
+              }
+            ],
+            "title": "Standingsdata"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "standingsData",
+          "year",
+          "lastUpdated"
+        ],
+        "title": "StandingsResponseContract",
+        "type": "object"
+      },
+      "StandingsView": {
+        "description": "Available standings view presets.",
+        "enum": [
+          "division",
+          "mlb",
+          "preseason",
+          "wildcard"
+        ],
+        "title": "StandingsView",
+        "type": "string"
+      },
+      "SubscribeRequest": {
+        "properties": {
+          "game_pk": {
+            "exclusiveMinimum": 0.0,
+            "title": "Game Pk",
+            "type": "integer"
+          },
+          "last_at_bat_index": {
+            "default": -1,
+            "title": "Last At Bat Index",
+            "type": "integer"
+          },
+          "seed_only": {
+            "default": false,
+            "title": "Seed Only",
+            "type": "boolean"
+          },
+          "subscription": {
+            "$ref": "#/components/schemas/SubscriptionPayload"
+          }
+        },
+        "required": [
+          "subscription",
+          "game_pk"
+        ],
+        "title": "SubscribeRequest",
+        "type": "object"
+      },
+      "SubscriptionKeys": {
+        "description": "The encryption keys from PushSubscription.toJSON().",
+        "properties": {
+          "auth": {
+            "title": "Auth",
+            "type": "string"
+          },
+          "p256dh": {
+            "title": "P256Dh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "title": "SubscriptionKeys",
+        "type": "object"
+      },
+      "SubscriptionPayload": {
+        "description": "A browser PushSubscription, as returned by pushManager.subscribe().",
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/SubscriptionKeys"
+          }
+        },
+        "required": [
+          "endpoint",
+          "keys"
+        ],
+        "title": "SubscriptionPayload",
+        "type": "object"
+      },
+      "TeamDetailedResponseContract": {
+        "additionalProperties": true,
+        "properties": {
+          "coaches": {
+            "items": {},
+            "title": "Coaches",
+            "type": "array"
+          },
+          "roster": {
+            "items": {},
+            "title": "Roster",
+            "type": "array"
+          },
+          "team": {
+            "additionalProperties": true,
+            "title": "Team",
+            "type": "object"
+          }
+        },
+        "required": [
+          "team",
+          "roster",
+          "coaches"
+        ],
+        "title": "TeamDetailedResponseContract",
+        "type": "object"
+      },
+      "TeamInfo": {
+        "description": "Basic team information.",
+        "properties": {
+          "abbreviation": {
+            "maxLength": 3,
+            "minLength": 2,
+            "title": "Abbreviation",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "abbreviation"
+        ],
+        "title": "TeamInfo",
+        "type": "object"
+      },
+      "TopPerformer": {
+        "description": "A standout player performance.",
+        "properties": {
+          "player_id": {
+            "title": "Player Id",
+            "type": "integer"
+          },
+          "player_name": {
+            "title": "Player Name",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "string"
+          },
+          "stat_line": {
+            "title": "Stat Line",
+            "type": "string"
+          }
+        },
+        "required": [
+          "player_id",
+          "player_name",
+          "position",
+          "stat_line"
+        ],
+        "title": "TopPerformer",
+        "type": "object"
+      },
+      "UnsubscribeRequest": {
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "game_pk": {
+            "exclusiveMinimum": 0.0,
+            "title": "Game Pk",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "endpoint",
+          "game_pk"
+        ],
+        "title": "UnsubscribeRequest",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "VideoPlayback": {
+        "description": "A single video playback option (HLS, MP4, etc.).",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "VideoPlayback",
+        "type": "object"
+      },
+      "VideoTag": {
+        "description": "Tag metadata for video content.",
+        "properties": {
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "title": "VideoTag",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "FastAPI backend for MLB stats and AI-powered analysis",
+    "title": "MLB API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/": {
+      "get": {
+        "description": "Root endpoint with API info.",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Root"
+      }
+    },
+    "/analysis/custom": {
+      "post": {
+        "description": "Generate custom AI analysis based on provided context.\n\nThis is a flexible endpoint for when the specialized endpoints\n(game summary, scouting report, matchup analysis) don't fit\nyour use case.\n\n**Use cases:**\n- Compare two players' stats\n- Analyze team performance trends\n- Generate fantasy baseball advice\n- Answer specific baseball questions with context\n\n**Example request:**\n```json\n{\n    \"context\": \"Player A: .300 AVG, 25 HR, .380 OBP. Player B: .275 AVG, 35 HR, .350 OBP\",\n    \"question\": \"Which player would you rather have for a playoff push?\"\n}\n```",
+        "operationId": "generate_custom_analysis_analysis_custom_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Custom Analysis",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/analysis/health": {
+      "get": {
+        "description": "Check if the AI service is properly configured.",
+        "operationId": "analysis_health_analysis_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Analysis Health",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/auth/bootstrap": {
+      "get": {
+        "description": "Generate a CSRF token and set it as a cookie.\n\nThe frontend should call this endpoint:\n- On initial app load\n- When the token expires\n- After receiving a 403 CSRF error\n\nThe token is stored in a cookie that:\n- Is readable by JavaScript (httponly=False) so it can be sent in headers\n- Uses SameSite=Lax to prevent CSRF while allowing same-site requests\n- Is Secure in production (HTTPS only)\n\nReturns:\n    {\"status\": \"ok\"} - The token is in the Set-Cookie header",
+        "operationId": "bootstrap_csrf_auth_bootstrap_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Bootstrap Csrf Auth Bootstrap Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Bootstrap Csrf",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/status": {
+      "get": {
+        "description": "Check authentication/security status.\n\nUseful for debugging and health checks.",
+        "operationId": "auth_status_auth_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Auth Status Auth Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Auth Status",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/games/all-star": {
+      "get": {
+        "description": "Get historical MLB All-Star games.\n\nReturns a minimal contract for frontend table views:\ngamePk, officialDate, result, pitchers, and location.",
+        "operationId": "get_all_star_games_games_all_star_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllStarGamesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get All Star Games",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/schedule": {
+      "get": {
+        "description": "Get processed game schedule with AL/NL/WBC separation.\n\nReturns games grouped by league, sorted by favorite team,\nplus metadata like postseason flag and completed game count.",
+        "operationId": "get_schedule_games_schedule_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "time_zone",
+            "required": true,
+            "schema": {
+              "title": "Time Zone",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Date in YYYY-MM-DD format (defaults to today)",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Date in YYYY-MM-DD format (defaults to today)",
+              "title": "Date"
+            }
+          },
+          {
+            "description": "Favorite team ID to prioritize in sorting",
+            "in": "query",
+            "name": "fav_team",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Favorite team ID to prioritize in sorting",
+              "title": "Fav Team"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyScheduleResponseContract"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Schedule",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/schedule/range": {
+      "get": {
+        "description": "Get schedule for a date range with minimal data.\n\nReturns raw MLB API response, useful for getting game IDs\nacross multiple days without heavy hydration.",
+        "operationId": "get_schedule_range_games_schedule_range_get",
+        "parameters": [
+          {
+            "description": "Start date in YYYY-MM-DD format",
+            "in": "query",
+            "name": "start_date",
+            "required": true,
+            "schema": {
+              "description": "Start date in YYYY-MM-DD format",
+              "format": "date",
+              "title": "Start Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "End date in YYYY-MM-DD format",
+            "in": "query",
+            "name": "end_date",
+            "required": true,
+            "schema": {
+              "description": "End date in YYYY-MM-DD format",
+              "format": "date",
+              "title": "End Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Timezone for game times",
+            "in": "query",
+            "name": "time_zone",
+            "required": false,
+            "schema": {
+              "default": "America/Toronto",
+              "description": "Timezone for game times",
+              "title": "Time Zone",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated fields to return (minimal by default)",
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "dates,date,games,gamePk",
+              "description": "Comma-separated fields to return (minimal by default)",
+              "title": "Fields"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRangeResponseContract"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Schedule Range",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/schedule/raw": {
+      "get": {
+        "description": "Get raw MLB API schedule response without processing.\n\nReturns the full dates/games structure directly from MLB API.",
+        "operationId": "get_schedule_raw_games_schedule_raw_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "time_zone",
+            "required": true,
+            "schema": {
+              "title": "Time Zone",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Date in YYYY-MM-DD format (defaults to today)",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Date in YYYY-MM-DD format (defaults to today)",
+              "title": "Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRawResponseContract"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Schedule Raw",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/{game_id}/boxscore": {
+      "get": {
+        "description": "Fetch raw boxscore data for a game.\n\nThis is the unenriched data directly from the MLB Stats API,\nuseful when you don't need AI-generated content.",
+        "operationId": "get_game_boxscore_games__game_id__boxscore_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GameBoxscore"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Game Boxscore",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/{game_id}/content": {
+      "get": {
+        "description": "Fetch rich content for a game (videos, articles).\n\nReturns video highlights, the official recap article,\nand related articles from MLB's content API.",
+        "operationId": "get_game_content_games__game_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GameContent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Game Content",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/{game_id}/details": {
+      "get": {
+        "description": "Fetch detailed schedule data for a specific game.\n\nReturns lineups, broadcasts, probable pitchers, tickets, and more.\nThis is the schedule endpoint filtered to a single gamePk.",
+        "operationId": "get_game_details_games__game_id__details_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Game Details Games  Game Id  Details Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Game Details",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/{game_id}/feed": {
+      "get": {
+        "description": "Fetch raw live feed data for a game.\n\nReturns the full unprocessed JSON from the MLB v1.1 API.\nThis is the same data as /boxscore but without any transformation.\n\nUses pre-serialized JSON bytes cache to avoid re-serializing\nmulti-MB payloads on every request (10x faster response times).",
+        "operationId": "get_game_feed_games__game_id__feed_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Game Feed",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/{game_id}/preview": {
+      "get": {
+        "description": "Pre-game preview: each lineup versus the opposing probable pitcher.\n\nReturns a row per batter with career head-to-head and platoon splits,\nboth regressed toward the batter's own season rates so small samples do\nnot read as signal.\n\nWhen lineups have not been posted yet, each side falls back to the\nbatting order from that team's most recent completed game. The\n`lineups_posted` flag reports which source was used.",
+        "operationId": "get_game_preview_games__game_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": 2026,
+              "maximum": 2100,
+              "minimum": 1900,
+              "title": "Season",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Game Preview Games  Game Id  Preview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Game Preview",
+        "tags": [
+          "preview"
+        ]
+      }
+    },
+    "/games/{game_id}/summary": {
+      "get": {
+        "description": "Get an AI-generated game summary.\n\nThis is the main endpoint for the Remix frontend \u2014 it returns:\n- Basic score and status information\n- AI-generated headline and 2-3 paragraph recap\n- Key moments from the game\n- Player of the game\n\nResults are cached to avoid redundant API calls and AI generations.\nUse `regenerate=true` to force a fresh generation.\n\n**Example workflow in your Remix loader:**\n```typescript\nconst response = await fetch(`${API_URL}/games/${gameId}/summary`);\nconst summary = await response.json();\nreturn json({ summary });\n```",
+        "operationId": "get_game_summary_games__game_id__summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Force regeneration even if cached",
+            "in": "query",
+            "name": "regenerate",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Force regeneration even if cached",
+              "title": "Regenerate",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GameSummary"
+                }
+              }
+            },
+            "description": "Game summary with AI-generated content",
+            "headers": {
+              "X-Cache-Status": {
+                "description": "Whether the response was served from cache",
+                "schema": {
+                  "enum": [
+                    "HIT",
+                    "MISS"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Generation-Time-Ms": {
+                "description": "Time to generate AI content in milliseconds",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Game Summary",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Health check endpoint for load balancers and monitoring.",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Check"
+      }
+    },
+    "/matchups/{batter_id}/vs/{pitcher_id}": {
+      "get": {
+        "description": "Get batter vs pitcher matchup data and analysis.\n\nReturns career head-to-head stats and platoon splits, both regressed for\nsample size, plus optionally an AI-generated narrative built from those\nnumbers.\n\nEvery statistic here is computed deterministically. The AI only narrates\nthem, so the matchup still resolves fully when `include_analysis=false`\nor when generation fails.\n\nThis is useful for:\n- Pre-game matchup previews\n- In-game at-bat context\n- Fantasy baseball research",
+        "operationId": "get_batter_vs_pitcher_matchups__batter_id__vs__pitcher_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batter_id",
+            "required": true,
+            "schema": {
+              "title": "Batter Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pitcher_id",
+            "required": true,
+            "schema": {
+              "title": "Pitcher Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": 2026,
+              "maximum": 2100,
+              "minimum": 1900,
+              "title": "Season",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Include AI-generated matchup analysis",
+            "in": "query",
+            "name": "include_analysis",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include AI-generated matchup analysis",
+              "title": "Include Analysis",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Batter Vs Pitcher Matchups  Batter Id  Vs  Pitcher Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Batter Vs Pitcher",
+        "tags": [
+          "matchups"
+        ]
+      }
+    },
+    "/notifications/matchup-icon/{back_team_id}/{front_team_id}.png": {
+      "get": {
+        "description": "Two team logos staggered into one 192x192 PNG.\n\nA notification carries a single `icon` URL, so pairing the logos has to\nhappen server side. The browser fetches this while rendering the\nnotification, including when the page is closed.",
+        "operationId": "get_matchup_icon_notifications_matchup_icon__back_team_id___front_team_id__png_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "back_team_id",
+            "required": true,
+            "schema": {
+              "maximum": 9999,
+              "minimum": 1,
+              "title": "Back Team Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "front_team_id",
+            "required": true,
+            "schema": {
+              "maximum": 9999,
+              "minimum": 1,
+              "title": "Front Team Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Composite logo"
+          },
+          "404": {
+            "description": "Logo artwork unavailable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Matchup Icon",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/notifications/rotate": {
+      "post": {
+        "description": "Point every subscription for a browser at its new push address.\n\nA push endpoint is not permanent: the browser reissues it after storage\npressure, a long idle period or a push-service re-registration. The old\naddress stops accepting messages, so the watcher deletes those rows and\nthe device goes silent while its toggle still reads as on.\n\nMoving the rows rather than recreating them is what preserves\n`last_at_bat_index`. A fresh subscribe would have to guess that cursor\nfrom whatever the page is showing, which can already include a play whose\npush is still in flight.\n\n`old_endpoint` is only ever used to look rows up, so it is deliberately\nnot validated: a row stored before endpoint validation existed still has\nto be movable.",
+        "operationId": "rotate_notifications_rotate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rotate Notifications Rotate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/notifications/subscribe": {
+      "post": {
+        "description": "Register a browser to receive scoring play alerts for one game.\n\nIdempotent: re-subscribing the same browser to the same game refreshes the\nstored keys rather than creating a duplicate.",
+        "operationId": "subscribe_notifications_subscribe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscribeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Subscribe Notifications Subscribe Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Push notifications are not configured"
+          }
+        },
+        "summary": "Subscribe",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/notifications/test": {
+      "post": {
+        "description": "Send a test push to a registered browser.\n\nUseful for confirming the full path works without waiting for a real\nscoring play.",
+        "operationId": "send_test_notification_notifications_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnsubscribeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Send Test Notification Notifications Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Subscription not found"
+          },
+          "410": {
+            "description": "Subscription expired and was removed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "Push delivery failed"
+          }
+        },
+        "summary": "Send Test Notification",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/notifications/unsubscribe": {
+      "post": {
+        "description": "Stop sending alerts to this browser for one game.",
+        "operationId": "unsubscribe_notifications_unsubscribe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnsubscribeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Unsubscribe Notifications Unsubscribe Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unsubscribe",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/notifications/vapid-public-key": {
+      "get": {
+        "description": "The VAPID public key the browser needs to create a subscription.\n\nSafe to expose - it's the counterpart to the private signing key and is\nembedded in every subscription request.",
+        "operationId": "get_vapid_public_key_notifications_vapid_public_key_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Vapid Public Key Notifications Vapid Public Key Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "description": "Push notifications are not configured"
+          }
+        },
+        "summary": "Get Vapid Public Key",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/players/{player_id}": {
+      "get": {
+        "description": "Get player biographical information.",
+        "operationId": "get_player_players__player_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "player_id",
+            "required": true,
+            "schema": {
+              "title": "Player Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerBio"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Player",
+        "tags": [
+          "players"
+        ]
+      }
+    },
+    "/players/{player_id}/gamelogs/{season}": {
+      "get": {
+        "description": "Get player game logs for a season.\n\nReturns hitting and pitching game-by-game stats with isGameOver\ncomputed by checking the schedule API for recent games.\n\n- **month**: Optional filter for a specific month (regular season only)\n- **game_type**: R (regular), S (spring training), etc.",
+        "operationId": "get_player_gamelogs_players__player_id__gamelogs__season__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "player_id",
+            "required": true,
+            "schema": {
+              "title": "Player Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "title": "Season",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Month filter (1-12)",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 12,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Month filter (1-12)",
+              "title": "Month"
+            }
+          },
+          {
+            "description": "Game type: R (regular), S (spring), etc.",
+            "in": "query",
+            "name": "game_type",
+            "required": false,
+            "schema": {
+              "default": "R",
+              "description": "Game type: R (regular), S (spring), etc.",
+              "title": "Game Type",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GameLogsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Player Gamelogs",
+        "tags": [
+          "players"
+        ]
+      }
+    },
+    "/players/{player_id}/profile": {
+      "get": {
+        "description": "Get full player profile with career statistics.\n\nReturns comprehensive player data including:\n- Biographical info (name, position, team, etc.)\n- Year-by-year hitting and pitching stats\n- Career regular season totals\n\nReturns an empty dict if player not found.",
+        "operationId": "get_player_profile_players__player_id__profile_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "player_id",
+            "required": true,
+            "schema": {
+              "title": "Player Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Player Profile Players  Player Id  Profile Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Player Profile",
+        "tags": [
+          "players"
+        ]
+      }
+    },
+    "/players/{player_id}/scouting-report": {
+      "get": {
+        "description": "Get an AI-generated scouting report for a player.\n\nAnalyzes the player's stats and generates a professional\nscouting report highlighting strengths, weaknesses, and projections.",
+        "operationId": "get_scouting_report_players__player_id__scouting_report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "player_id",
+            "required": true,
+            "schema": {
+              "title": "Player Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": 2024,
+              "maximum": 2100,
+              "minimum": 1900,
+              "title": "Season",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "regenerate",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Regenerate",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Scouting Report Players  Player Id  Scouting Report Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Scouting Report",
+        "tags": [
+          "players"
+        ]
+      }
+    },
+    "/players/{player_id}/stats": {
+      "get": {
+        "description": "Get player statistics for a season.\n\nWhen `include_advanced=true` (default), adds sabermetric\ncalculations like wOBA, wRC+, OPS+, ISO, and BABIP.",
+        "operationId": "get_player_stats_players__player_id__stats_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "player_id",
+            "required": true,
+            "schema": {
+              "title": "Player Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "default": 2024,
+              "maximum": 2100,
+              "minimum": 1900,
+              "title": "Season",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Include calculated sabermetric stats (wOBA, wRC+, etc.)",
+            "in": "query",
+            "name": "include_advanced",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include calculated sabermetric stats (wOBA, wRC+, etc.)",
+              "title": "Include Advanced",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Player Stats Players  Player Id  Stats Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Player Stats",
+        "tags": [
+          "players"
+        ]
+      }
+    },
+    "/postseason/{year}": {
+      "get": {
+        "operationId": "get_postseason_postseason__year__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "year",
+            "required": true,
+            "schema": {
+              "minimum": 1903,
+              "title": "Year",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostseasonBracket"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Postseason",
+        "tags": [
+          "postseason"
+        ]
+      }
+    },
+    "/search": {
+      "get": {
+        "description": "Fuzzy search across every MLB player and the 30 current franchises.\n\nMatching is typo-tolerant and partial, so \"clev\" returns the Guardians\nand \"Cleveland\" returns both the Guardians and players named Cleveland.",
+        "operationId": "search_search_get",
+        "parameters": [
+          {
+            "description": "Search text",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Search text",
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SearchResult"
+                  },
+                  "title": "Response Search Search Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/standings": {
+      "get": {
+        "description": "Get MLB standings for a season.\n\nArgs:\n    year: Season year (defaults to current year)\n    view: Standings view preset:\n        - division: Divisional standings (default)\n        - mlb: Full league ranking  \n        - preseason: Spring training\n        - wildcard: Wild card race\n\nReturns different data structures depending on view:\n    - division: { \"American League\": { \"1\": { division data... } } }\n    - mlb/preseason: { teamRecords: [...] }\n    - wildcard: { \"AL\": { divisionLeaders: [...], wildCard: [...] }, \"NL\": {...} }",
+        "operationId": "get_standings_standings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2100,
+                  "minimum": 1900,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Year"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StandingsView",
+              "default": "division"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandingsResponseContract"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Standings",
+        "tags": [
+          "standings"
+        ]
+      }
+    },
+    "/teams/": {
+      "get": {
+        "description": "List all MLB teams with their IDs and slugs.\n\nUseful for building team pickers in the UI.",
+        "operationId": "list_teams_teams__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Teams Teams  Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Teams",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/teams/{team_slug}/detailed": {
+      "get": {
+        "description": "Fetch complete team information including roster and coaches.\n\nThis endpoint fetches team details (venue, league, division),\nroster, and coaching staff in parallel for the team info page.\n\nReturns:\n- team: Team info with venue, league, division, sport\n- roster: List of roster entries\n- coaches: List of coaching staff entries",
+        "operationId": "get_team_detailed_teams__team_slug__detailed_get",
+        "parameters": [
+          {
+            "description": "Team slug (e.g., 'bluejays')",
+            "in": "path",
+            "name": "team_slug",
+            "required": true,
+            "schema": {
+              "description": "Team slug (e.g., 'bluejays')",
+              "title": "Team Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Roster type",
+            "in": "query",
+            "name": "roster_type",
+            "required": false,
+            "schema": {
+              "default": "fullSeason",
+              "description": "Roster type",
+              "title": "Roster Type",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamDetailedResponseContract"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Team Detailed",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/teams/{team_slug}/head-to-head/{opponent_slug}": {
+      "get": {
+        "description": "Fetch head-to-head schedule between two teams.\n\nThis endpoint:\n1. Fetches all games between the two teams for the season\n2. Extracts pitcher IDs and batch fetches stats\n3. Enriches with stats and cumulative records\n4. Calculates the head-to-head record\n\nQuery params:\n- year: Season year (default: current year)\n- tz: Timezone code (EST, CST, MST, PST)\n\nReturns:\n- data: List of processed game objects\n- teamName: Team slug\n- teamId: MLB team ID\n- opponentName: Opponent display name\n- headToHeadRecord: Win-loss record against opponent\n- teamInfoResponse: Team info with standings",
+        "operationId": "get_head_to_head_teams__team_slug__head_to_head__opponent_slug__get",
+        "parameters": [
+          {
+            "description": "Team slug (e.g., 'bluejays')",
+            "in": "path",
+            "name": "team_slug",
+            "required": true,
+            "schema": {
+              "description": "Team slug (e.g., 'bluejays')",
+              "title": "Team Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opponent team slug (e.g., 'yankees')",
+            "in": "path",
+            "name": "opponent_slug",
+            "required": true,
+            "schema": {
+              "description": "Opponent team slug (e.g., 'yankees')",
+              "title": "Opponent Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Season year",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Season year",
+              "title": "Year"
+            }
+          },
+          {
+            "description": "Timezone code",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "default": "EST",
+              "description": "Timezone code",
+              "title": "Tz",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Head To Head Teams  Team Slug  Head To Head  Opponent Slug  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Head To Head",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/teams/{team_slug}/info": {
+      "get": {
+        "description": "Fetch team information with standings.\n\nReturns team details including current standings data.",
+        "operationId": "get_team_info_teams__team_slug__info_get",
+        "parameters": [
+          {
+            "description": "Team slug (e.g., 'bluejays')",
+            "in": "path",
+            "name": "team_slug",
+            "required": true,
+            "schema": {
+              "description": "Team slug (e.g., 'bluejays')",
+              "title": "Team Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Season year",
+            "in": "query",
+            "name": "season",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Season year",
+              "title": "Season"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Team Info Teams  Team Slug  Info Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Team Info",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/teams/{team_slug}/schedule": {
+      "get": {
+        "description": "Fetch team schedule with enriched pitcher data.\n\nThis endpoint:\n1. Fetches the team schedule for the specified date range\n2. Extracts all pitcher IDs (probable + decision pitchers)\n3. Batch fetches pitcher season stats and game logs\n4. Enriches the schedule with stats and cumulative records\n\nQuery params:\n- year: Season year (default: current year)\n- month: Month name (e.g., \"May\") or \"All\" for full season\n- tz: Timezone code (EST, CST, MST, PST)\n\nReturns:\n- data: List of processed game objects\n- teamName: Team slug\n- teamId: MLB team ID\n- monthRecord: Win-loss record for the date range\n- teamInfoResponse: Team info with standings",
+        "operationId": "get_team_schedule_teams__team_slug__schedule_get",
+        "parameters": [
+          {
+            "description": "Team slug (e.g., 'bluejays')",
+            "in": "path",
+            "name": "team_slug",
+            "required": true,
+            "schema": {
+              "description": "Team slug (e.g., 'bluejays')",
+              "title": "Team Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Season year",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Season year",
+              "title": "Year"
+            }
+          },
+          {
+            "description": "Month name or 'All'",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Month name or 'All'",
+              "title": "Month"
+            }
+          },
+          {
+            "description": "Timezone code",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "default": "EST",
+              "description": "Timezone code",
+              "title": "Tz",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Team Schedule Teams  Team Slug  Schedule Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Team Schedule",
+        "tags": [
+          "teams"
+        ]
+      }
+    }
+  }
+}

@@ -125,6 +125,43 @@ Make sure you've activated the virtual environment: `source venv/bin/activate`
 }
 ```
 
+### Postseason
+
+`GET /postseason/{year}` is a public, read-only normalized bracket for 1903 through
+the current UTC year. Invalid seasons return 422. The camelCase response includes
+`schemaVersion: 1`, ordered AL/NL `leagues`, historical `format`, `series`,
+`qualifiers`, `champion`, `notices`, `hasLiveGames`, and a stable UTC `fetchedAt`.
+Unknown seeds and winners are explicitly null; standings never project opponents.
+
+HTTP 200 domain states are `ready`, `pending`, `partial`, `unavailable`, and `none`.
+Only 1904 and 1994 are `none`, with no upstream requests. Series and optional raw
+standings requests run independently with 12-second deadlines; cancellation
+propagates. Historical standings failures preserve games but suppress caching.
+This does not change the existing BDF standings endpoint.
+
+Validated successful brackets use separate bounded per-worker caches (256 entries
+each): current ready/pending results for 30 seconds, historical ready results for
+24 hours. Partial/unavailable responses and source failures are never cached.
+Responses use `Cache-Control: no-store`; cache hits retain the source timestamp.
+No migration or new database dependency is required (normal app startup still
+initializes PostgreSQL). The frontend remains on its existing implementation until
+the separately deployed adoption PR.
+
+The pure functions `empty_bracket(year, now)`,
+`normalize_postseason(year, payload, now)`, and `add_qualifiers(bracket, payload)`
+live in `app/services/postseason/normalize.py`; `add_postseason_seeds(bracket,
+payload)` lives in `app/services/postseason/seeds.py`. They are also re-exported
+by the package. Brackets are `PostseasonBracket` Pydantic models with snake_case
+attributes; serialize with `model_dump(mode="json", by_alias=True)`. Enrichers
+mutate the supplied bracket and return None. Clocks accept timezone-aware datetimes.
+
+Offline tests cover domain, seeds, service/cache, transport/router, and OpenAPI.
+Optional read-only consistency audits in `tests/test_postseason_audit.py` require
+both the `integration` marker selection and `POSTSEASON_LIVE_AUDIT=1`. They audit
+all completed seasons and seeds since 2000; current incomplete seasons are reported
+separately. They are not independent historical verification. Export the schema
+using the existing `scripts/export_openapi.py` for frontend contract adoption.
+
 ### Players
 
 | Method | Endpoint                               | Description                    |

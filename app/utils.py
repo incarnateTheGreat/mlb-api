@@ -7,9 +7,9 @@ reducing the work needed in the Remix frontend.
 
 from typing import Optional
 
+from app.league_metadata import LEAGUE_AL as LEAGUE_AL, LEAGUE_NL as LEAGUE_NL
+
 # League IDs
-LEAGUE_AL = 103  # American League
-LEAGUE_NL = 104  # National League
 LEAGUE_WBC = 160  # World Baseball Classic
 
 
