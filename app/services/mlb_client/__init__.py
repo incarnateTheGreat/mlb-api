@@ -24,6 +24,7 @@ from .base import BaseMLBClient
 from .games import GamesMixin
 from .schedule import ScheduleMixin
 from .players import PlayersMixin
+from .postseason import PostseasonMixin
 from .content import ContentMixin
 from .standings import StandingsMixin, StandingsView
 from .teams import TeamsMixin, TEAM_INDEX, TEAM_NAMES, TEAM_ABBREV_INDEX
@@ -35,6 +36,7 @@ class MLBStatsClient(
     PlayersMixin,
     ContentMixin,
     StandingsMixin,
+    PostseasonMixin,
     TeamsMixin,
     BaseMLBClient,
 ):
