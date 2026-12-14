@@ -931,6 +931,30 @@
         "title": "PlayerBio",
         "type": "object"
       },
+      "PostseasonBases": {
+        "additionalProperties": false,
+        "properties": {
+          "first": {
+            "title": "First",
+            "type": "boolean"
+          },
+          "second": {
+            "title": "Second",
+            "type": "boolean"
+          },
+          "third": {
+            "title": "Third",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "first",
+          "second",
+          "third"
+        ],
+        "title": "PostseasonBases",
+        "type": "object"
+      },
       "PostseasonBracket": {
         "additionalProperties": false,
         "properties": {
@@ -1076,6 +1100,29 @@
             ],
             "title": "Awayscore"
           },
+          "balls": {
+            "anyOf": [
+              {
+                "maximum": 4.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balls"
+          },
+          "bases": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostseasonBases"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "date": {
             "anyOf": [
               {
@@ -1126,6 +1173,17 @@
             "title": "Ifnecessary",
             "type": "boolean"
           },
+          "inningLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inninglabel"
+          },
           "live": {
             "title": "Live",
             "type": "boolean"
@@ -1135,9 +1193,46 @@
             "title": "Number",
             "type": "integer"
           },
+          "outs": {
+            "anyOf": [
+              {
+                "maximum": 3.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outs"
+          },
+          "startTime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starttime"
+          },
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "strikes": {
+            "anyOf": [
+              {
+                "maximum": 3.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strikes"
           },
           "tie": {
             "title": "Tie",

@@ -228,6 +228,48 @@ async def test_cache_expiry_isolation_and_stable_fetch_timestamp(year, ttl, payl
     assert len(client.calls) == calls * 2
 
 
+async def test_live_inning_refreshes_after_cache_expiry_and_clears_when_final():
+    tick = [0.0]
+    service = PostseasonService(clock=lambda: NOW, cache=PostseasonCache(timer=lambda: tick[0]))
+    payload = world_payload(1)
+    source = payload["series"][0]["games"][0]
+    source.update(
+        status={"abstractGameState": "Live", "detailedState": "In Progress"},
+        linescore={"currentInning": 5, "inningState": "Top", "offense": {"first": {"id": 660271}}},
+    )
+    client = FakeClient(payload)
+
+    first = await service.get_postseason(2026, client)
+
+    assert first.series[-1].games[0].inning_label == "Top 5th"
+    assert first.series[-1].games[0].bases.first is True
+    assert first.has_live_games
+
+    source["linescore"]["inningState"] = "Bottom"
+    source["linescore"]["offense"] = {"batter": {"id": 605141}}
+    cached = await service.get_postseason(2026, client)
+
+    assert cached.series[-1].games[0].inning_label == "Top 5th"
+    assert cached.series[-1].games[0].bases.first is True
+    assert len(client.calls) == 2
+
+    tick[0] = 30
+    refreshed = await service.get_postseason(2026, client)
+
+    assert refreshed.series[-1].games[0].inning_label == "Bottom 5th"
+    assert refreshed.series[-1].games[0].bases.model_dump() == {"first": False, "second": False, "third": False}
+    assert len(client.calls) == 4
+
+    source["status"] = {"abstractGameState": "Final", "detailedState": "Final"}
+    tick[0] = 60
+    final = await service.get_postseason(2026, client)
+
+    assert final.series[-1].games[0].inning_label is None
+    assert final.series[-1].games[0].bases is None
+    assert not final.has_live_games
+    assert len(client.calls) == 6
+
+
 async def test_cache_current_ready_and_year_isolation():
     service = PostseasonService(clock=lambda: NOW)
     assert service.cache.current.maxsize == 256

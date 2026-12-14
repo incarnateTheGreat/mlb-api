@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
-from app.models.postseason import PostseasonBracket
+from app.models.postseason import PostseasonBracket, PostseasonGame
 from app.services.postseason.formats import get_postseason_format
 from app.services.postseason.normalize import add_qualifiers, empty_bracket, normalize_postseason
 from app.services.postseason.parsing import InvalidPostseasonPayload, parse_game, parse_team
@@ -131,6 +131,193 @@ def test_game_flags_date_and_float_json_numbers():
     assert parsed.live and parsed.if_necessary and parsed.has_game_feed
     assert parsed.date is None and parsed.number == 0 and parsed.id == 1
     assert parsed.winner_id is None
+
+
+@pytest.mark.parametrize("status", ["Preview", "Live", "Final"])
+@pytest.mark.parametrize(("timestamp", "expected"), [
+    ("2026-10-02T00:08:00Z", "2026-10-02T00:08:00Z"),
+    ("2026-10-02T00:08:00+00:00", "2026-10-02T00:08:00Z"),
+    ("2026-10-01T20:08:00-04:00", "2026-10-02T00:08:00Z"),
+    ("2026-10-02T00:08:00+05:30", "2026-10-01T18:38:00Z"),
+    ("2026-10-01T20:08:00.123456-04:00", "2026-10-02T00:08:00.123456Z"),
+    ("2026-10-02T00:08:00.123Z", "2026-10-02T00:08:00.123000Z"),
+])
+def test_game_start_time_normalized_to_utc_without_changing_official_date(status, timestamp, expected):
+    source = raw_game(status=status)
+    source["gameDate"] = timestamp
+    original = deepcopy(source)
+
+    parsed = parse_game(source)
+
+    assert parsed.start_time == expected
+    assert parsed.date == "2026-10-01"
+    assert parsed.model_dump(by_alias=True)["startTime"] == expected
+    assert source == original
+
+
+@pytest.mark.parametrize("timestamp", [
+    None, "", "invalid", 1790899200, True, [], {},
+    "2026-10-01", "2026-10-01T20:08:00", "2026-10-01T20:08:00.123",
+    "2026-02-30T20:08:00Z", "2026-13-01T20:08:00Z", "2026-10-01T24:08:00Z",
+    "2026-10-01T20:60:00Z", "2026-10-01T20:08:60Z",
+    "2026-10-01T20:08:00+24:00", "2026-10-01T20:08:00+04:60",
+    "2026-10-01T20:08:00-00:00", "2026-10-01T20:08:00 EST",
+    "2026-10-01X20:08:00Z", "2026-10-01Z", "2026-10-01T20:08Z",
+    "2026-10-01T20:08:00.1234567Z", "2026-10-01T20:08:00Zjunk",
+    "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00",
+])
+def test_invalid_or_ambiguous_game_start_time_is_unknown(timestamp):
+    source = raw_game(status="Preview")
+    source["gameDate"] = timestamp
+
+    parsed = parse_game(source)
+
+    assert parsed.start_time is None
+    assert parsed.date == "2026-10-01"
+
+
+@pytest.mark.parametrize(("game_tbd", "status_tbd", "expected"), [
+    (True, None, None), (None, True, None), (True, True, None),
+    (True, False, None), (False, True, None),
+    (False, False, "2026-10-02T00:08:00Z"),
+])
+def test_game_start_time_tbd_at_either_level_overrides_placeholder(game_tbd, status_tbd, expected):
+    source = raw_game(status="Preview")
+    source.update(gameDate="2026-10-02T00:08:00Z", startTimeTBD=game_tbd)
+    source["status"]["startTimeTBD"] = status_tbd
+
+    parsed = parse_game(source)
+
+    assert parsed.start_time == expected
+    assert parsed.date == "2026-10-01"
+
+
+@pytest.mark.parametrize("status", [None, [], "Preview"])
+def test_game_start_time_tolerates_malformed_status(status):
+    source = raw_game()
+    source.update(gameDate="2026-10-02T00:08:00Z", status=status)
+
+    assert parse_game(source).start_time == "2026-10-02T00:08:00Z"
+
+
+@pytest.mark.parametrize("official_date", [None, "invalid"])
+def test_game_start_time_does_not_require_official_date(official_date):
+    source = raw_game()
+    source.update(gameDate="2026-10-02T00:08:00Z", officialDate=official_date)
+
+    parsed = parse_game(source)
+
+    assert parsed.start_time == "2026-10-02T00:08:00Z"
+    assert parsed.date is None
+
+
+def test_missing_game_start_time_is_optional_and_has_camel_case_alias():
+    parsed = parse_game(raw_game(status="Preview"))
+    wire = parsed.model_dump(by_alias=True)
+
+    assert parsed.start_time is None
+    assert wire["startTime"] is None
+    assert "start_time" not in wire
+    assert PostseasonGame.model_validate(wire).start_time is None
+
+    del wire["startTime"]
+
+    assert PostseasonGame.model_validate(wire).start_time is None
+
+    wire["startTime"] = "2026-10-02T00:08:00Z"
+
+    assert PostseasonGame.model_validate(wire).start_time == wire["startTime"]
+
+
+@pytest.mark.parametrize("state", ["Top", "Bottom", "Middle", "End"])
+@pytest.mark.parametrize(("inning", "ordinal"), [
+    (1, "1st"), (2, "2nd"), (3, "3rd"), (5, "5th"), (9, "9th"),
+    (10, "10th"), (11, "11th"), (12, "12th"), (13, "13th"),
+    (21, "21st"), (22, "22nd"), (23, "23rd"), (5.0, "5th"),
+])
+def test_live_inning_labels_use_explicit_phase_and_numeric_ordinal(state, inning, ordinal):
+    source = raw_game(status="Live", detail="In Progress")
+    source["linescore"] = {"currentInning": inning, "inningState": state}
+    original = deepcopy(source)
+
+    parsed = parse_game(source)
+
+    assert parsed.inning_label == f"{state} {ordinal}"
+    assert parsed.status == "In Progress" and parsed.live and not parsed.final
+    assert parsed.model_dump(by_alias=True)["inningLabel"] == f"{state} {ordinal}"
+    assert source == original
+
+
+@pytest.mark.parametrize("linescore", [
+    None, [], "Top 5th", 5, True, {},
+    {"inningState": "Top"},
+    {"currentInning": 5},
+    {"currentInningOrdinal": "5th", "inningState": "Top"},
+    {"currentInning": 5, "inningHalf": "Top", "isTopInning": True},
+    *[{"currentInning": value, "inningState": "Top"} for value in (
+        None, True, False, 0, -1, 1.5, "5", [], {}, float("nan"), float("inf"),
+    )],
+    *[{"currentInning": 5, "inningState": value} for value in (
+        None, True, 5, [], {}, "", "Unknown", "top", "Top ",
+    )],
+])
+def test_missing_or_malformed_live_linescore_is_unknown(linescore):
+    source = raw_game(status="Live", detail="In Progress")
+    source["linescore"] = linescore
+
+    parsed = parse_game(source)
+
+    assert parsed.inning_label is None
+    assert parsed.status == "In Progress" and parsed.live
+
+
+@pytest.mark.parametrize("ordinal", [None, "", "invalid", "9th", 5, [], {}])
+def test_inning_label_does_not_trust_upstream_ordinal(ordinal):
+    source = raw_game(status="Live")
+    source["linescore"] = {"currentInning": 5, "inningState": "Middle", "currentInningOrdinal": ordinal}
+
+    assert parse_game(source).inning_label == "Middle 5th"
+
+
+@pytest.mark.parametrize(("status", "detail"), [
+    ("Preview", "Scheduled"), ("Final", "Final"), ("Final", "Game Over"),
+    ("Live", "Suspended"), ("Live", "Postponed"), ("Live", "Canceled"),
+    ("Live", "Not Necessary"), ("Live", "Forfeit"),
+])
+def test_non_live_games_ignore_leftover_linescore(status, detail):
+    source = raw_game(status=status, detail=detail)
+    source["linescore"] = {"currentInning": 5, "inningState": "Bottom"}
+
+    parsed = parse_game(source)
+
+    assert parsed.inning_label is None
+    assert parsed.status == detail and not parsed.live
+
+
+@pytest.mark.parametrize("status", [None, [], "Live", {}, {"detailedState": "In Progress"}])
+def test_inning_label_requires_explicit_live_status(status):
+    source = raw_game()
+    source.update(status=status, linescore={"currentInning": 5, "inningState": "Top"})
+
+    assert parse_game(source).inning_label is None
+
+
+def test_missing_inning_label_is_optional_nullable_and_camel_case():
+    parsed = parse_game(raw_game(status="Live"))
+    wire = parsed.model_dump(by_alias=True)
+
+    assert parsed.inning_label is None
+    assert wire["inningLabel"] is None
+    assert "inning_label" not in wire
+    assert PostseasonGame.model_validate(wire).inning_label is None
+
+    del wire["inningLabel"]
+
+    assert PostseasonGame.model_validate(wire).inning_label is None
+
+    wire["inningLabel"] = "Top 5th"
+
+    assert PostseasonGame.model_validate(wire).inning_label == "Top 5th"
 
 
 def test_incomplete_historical_pending_and_no_postseason():

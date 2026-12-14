@@ -7,4 +7,7 @@ from .base import BaseMLBClient
 
 class PostseasonMixin(BaseMLBClient):
     async def get_postseason_series(self, year: int) -> dict[str, Any]:
-        return await self._get("/schedule/postseason/series", params={"sportId": 1, "season": year})
+        return await self._get(
+            "/schedule/postseason/series",
+            params={"sportId": 1, "season": year, "hydrate": "linescore"},
+        )

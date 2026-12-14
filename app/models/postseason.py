@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from pydantic.alias_generators import to_camel
 
 PostseasonLeague = Literal["AL", "NL"]
@@ -27,15 +27,27 @@ class PostseasonTeam(PostseasonModel):
     seed: PositiveInt | None = None
 
 
+class PostseasonBases(PostseasonModel):
+    first: StrictBool
+    second: StrictBool
+    third: StrictBool
+
+
 class PostseasonGame(PostseasonModel):
     id: PositiveInt
     number: NonnegativeInt
     date: str | None
+    start_time: str | None = None
     away: PostseasonTeam | None
     home: PostseasonTeam | None
     away_score: NonnegativeInt | None
     home_score: NonnegativeInt | None
     status: str
+    inning_label: str | None = None
+    bases: PostseasonBases | None = None
+    balls: Annotated[int, Field(ge=0, le=4, strict=True)] | None = None
+    strikes: Annotated[int, Field(ge=0, le=3, strict=True)] | None = None
+    outs: Annotated[int, Field(ge=0, le=3, strict=True)] | None = None
     final: bool
     live: bool
     tie: bool
