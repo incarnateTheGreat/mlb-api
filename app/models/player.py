@@ -154,3 +154,27 @@ class GameLogsResponse(BaseModel):
     """Response for player game logs."""
     hittingSplits: list[GameLogSplit]
     pitchingSplits: list[GameLogSplit]
+
+
+class HotColdZone(BaseModel):
+    """One zone of a batter's season hot/cold chart."""
+    zone: int = Field(
+        ...,
+        description=(
+            "1-9: the strike zone in rows of three, top-left first, from the "
+            "catcher's view. 11-14: the four quadrants outside it."
+        ),
+    )
+    temp: str = Field(..., description="'hot', 'warm', 'lukewarm', 'cool' or 'cold'")
+    value: str = Field(..., description="The stat in that zone, e.g. '.368'")
+
+
+class HotColdZonesResponse(BaseModel):
+    """A batter's season hot/cold zones for one stat."""
+    player_id: int
+    season: int
+    stat: str = Field(..., description="MLB stat name, e.g. 'battingAverage'")
+    zones: list[HotColdZone] = Field(
+        default_factory=list,
+        description="Empty when MLB has no zone data for that season",
+    )

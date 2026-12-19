@@ -164,11 +164,12 @@ using the existing `scripts/export_openapi.py` for frontend contract adoption.
 
 ### Players
 
-| Method | Endpoint                               | Description                    |
-| ------ | -------------------------------------- | ------------------------------ |
-| GET    | `/players/{player_id}`                 | Player bio information         |
-| GET    | `/players/{player_id}/stats`           | Season stats with sabermetrics |
-| GET    | `/players/{player_id}/scouting-report` | AI-generated scouting report   |
+| Method | Endpoint                                      | Description                                     |
+| ------ | --------------------------------------------- | ----------------------------------------------- |
+| GET    | `/players/{player_id}`                        | Player bio information                          |
+| GET    | `/players/{player_id}/stats`                  | Season stats with sabermetrics                  |
+| GET    | `/players/{player_id}/scouting-report`        | AI-generated scouting report                    |
+| GET    | `/players/{player_id}/hot-cold-zones?season=` | Season batting average by zone (hot/cold chart) |
 
 ### Matchups
 

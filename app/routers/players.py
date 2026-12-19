@@ -6,7 +6,12 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.models.player import PlayerBio, BattingStats, GameLogsResponse
+from app.models.player import (
+    PlayerBio,
+    BattingStats,
+    GameLogsResponse,
+    HotColdZonesResponse,
+)
 from app.services.mlb_client import get_mlb_client, MLBStatsClient
 from app.services.ai_service import get_ai_service, AIService
 from app.services.sabermetrics import enhance_batting_stats
@@ -134,6 +139,37 @@ async def get_scouting_report(
         "scouting_report": report,
         "metadata": metadata.model_dump(),
     }
+
+
+@router.get("/{player_id}/hot-cold-zones", response_model=HotColdZonesResponse)
+async def get_hot_cold_zones(
+    player_id: int,
+    season: int = Query(..., ge=1900, le=2100),
+    mlb_client: MLBStatsClient = Depends(get_mlb_client),
+) -> HotColdZonesResponse:
+    """
+    Get a batter's season batting average by pitch location.
+
+    Zones 1-9 cover the strike zone in rows of three, top-left first, from
+    the catcher's view; 11-14 are the four quadrants outside it. Each zone
+    carries MLB's temperature (hot, warm, lukewarm, cool, cold).
+    """
+    stat = "battingAverage"
+
+    try:
+        zones = await mlb_client.get_hot_cold_zones(player_id, season, stat)
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail="Hot/cold zones are unavailable right now",
+        )
+
+    return HotColdZonesResponse(
+        player_id=player_id,
+        season=season,
+        stat=stat,
+        zones=zones,
+    )
 
 
 @router.get("/{player_id}/profile")

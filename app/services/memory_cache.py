@@ -301,6 +301,27 @@ def cached_platoon_splits(func: Callable[..., T]) -> Callable[..., T]:
     return wrapper
 
 
+def cached_hot_cold_zones(func: Callable[..., T]) -> Callable[..., T]:
+    """
+    Decorator to cache a batter's season hot/cold zones.
+
+    Season-long zone splits barely move game to game, so these share the
+    10-minute player cache.
+    """
+    @wraps(func)
+    async def wrapper(self, player_id: int, season: int, stat: str = "battingAverage") -> T:
+        cache_key = f"hot_cold_zones:{player_id}:{season}:{stat}"
+
+        if cache_key in _player_cache:
+            return _player_cache[cache_key]
+
+        result = await func(self, player_id, season, stat)
+        _player_cache[cache_key] = result
+        return result
+
+    return wrapper
+
+
 def cached_player_profile(func: Callable[..., T]) -> Callable[..., T]:
     """
     Decorator to cache player profile API calls.
@@ -609,7 +630,8 @@ def clear_player_cache(player_id: Optional[int] = None) -> int:
         k for k in _player_cache.keys()
         if k.startswith(f"player:{player_id}") or
            k.startswith(f"player_stats:{player_id}:") or
-           k.startswith(f"player_profile:{player_id}")
+           k.startswith(f"player_profile:{player_id}") or
+           k.startswith(f"hot_cold_zones:{player_id}:")
     ]
     for key in keys_to_delete:
         del _player_cache[key]
