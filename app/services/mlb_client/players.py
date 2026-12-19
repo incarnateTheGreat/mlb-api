@@ -15,6 +15,7 @@ from app.services.memory_cache import (
     cached_player_gamelogs,
     cached_batter_vs_pitcher,
     cached_platoon_splits,
+    cached_hot_cold_zones,
 )
 
 #: MLB StatsAPI award id carried by Hall of Fame inductees.
@@ -170,6 +171,49 @@ class PlayersMixin:
                     splits[code] = split.get("stat", {})
 
         return splits
+
+    @cached_hot_cold_zones
+    async def get_hot_cold_zones(
+        self,
+        player_id: int,
+        season: int,
+        stat: str = "battingAverage",
+    ) -> list[dict[str, Any]]:
+        """
+        Fetch a batter's season hot/cold zones for one stat.
+
+        The `hotColdZones` stat type returns one split per stat (AVG, OBP,
+        SLG, OPS, exit velocity), each with zones "01"-"09" for the strike
+        zone and "11"-"14" for the quadrants outside it.
+
+        Returns [] when MLB has no zone data for the player and season.
+        """
+        params = {
+            "stats": "hotColdZones",
+            "group": "hitting",
+            "season": season,
+        }
+
+        data = await self._get(f"/people/{player_id}/stats", params=params)
+
+        for block in data.get("stats", []):
+            for split in block.get("splits", []):
+                split_stat = split.get("stat", {})
+
+                if split_stat.get("name") != stat:
+                    continue
+
+                return [
+                    {
+                        "zone": int(zone["zone"]),
+                        "temp": zone.get("temp", ""),
+                        "value": zone.get("value", ""),
+                    }
+                    for zone in split_stat.get("zones", [])
+                    if str(zone.get("zone", "")).isdigit()
+                ]
+
+        return []
 
     @cached_player_profile
     async def get_player_profile(self, player_id: int) -> dict[str, Any]:

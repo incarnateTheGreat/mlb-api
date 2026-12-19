@@ -733,6 +733,66 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HotColdZone": {
+        "description": "One zone of a batter's season hot/cold chart.",
+        "properties": {
+          "temp": {
+            "description": "'hot', 'warm', 'lukewarm', 'cool' or 'cold'",
+            "title": "Temp",
+            "type": "string"
+          },
+          "value": {
+            "description": "The stat in that zone, e.g. '.368'",
+            "title": "Value",
+            "type": "string"
+          },
+          "zone": {
+            "description": "1-9: the strike zone in rows of three, top-left first, from the catcher's view. 11-14: the four quadrants outside it.",
+            "title": "Zone",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "zone",
+          "temp",
+          "value"
+        ],
+        "title": "HotColdZone",
+        "type": "object"
+      },
+      "HotColdZonesResponse": {
+        "description": "A batter's season hot/cold zones for one stat.",
+        "properties": {
+          "player_id": {
+            "title": "Player Id",
+            "type": "integer"
+          },
+          "season": {
+            "title": "Season",
+            "type": "integer"
+          },
+          "stat": {
+            "description": "MLB stat name, e.g. 'battingAverage'",
+            "title": "Stat",
+            "type": "string"
+          },
+          "zones": {
+            "description": "Empty when MLB has no zone data for that season",
+            "items": {
+              "$ref": "#/components/schemas/HotColdZone"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "player_id",
+          "season",
+          "stat"
+        ],
+        "title": "HotColdZonesResponse",
+        "type": "object"
+      },
       "Pitcher": {
         "description": "Pitcher summary for game lines.",
         "properties": {
@@ -3135,6 +3195,60 @@
           }
         },
         "summary": "Get Player Gamelogs",
+        "tags": [
+          "players"
+        ]
+      }
+    },
+    "/players/{player_id}/hot-cold-zones": {
+      "get": {
+        "description": "Get a batter's season batting average by pitch location.\n\nZones 1-9 cover the strike zone in rows of three, top-left first, from\nthe catcher's view; 11-14 are the four quadrants outside it. Each zone\ncarries MLB's temperature (hot, warm, lukewarm, cool, cold).",
+        "operationId": "get_hot_cold_zones_players__player_id__hot_cold_zones_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "player_id",
+            "required": true,
+            "schema": {
+              "title": "Player Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "season",
+            "required": true,
+            "schema": {
+              "maximum": 2100,
+              "minimum": 1900,
+              "title": "Season",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotColdZonesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Hot Cold Zones",
         "tags": [
           "players"
         ]
