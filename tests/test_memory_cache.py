@@ -2,11 +2,15 @@
 Tests for in-memory caching decorators and utilities.
 """
 
+import asyncio
+
 import pytest
 
 from app.services.memory_cache import (
     _game_feed_cache,
+    _game_feed_bytes_cache,
     _game_content_cache,
+    _player_cache,
     _schedule_cache,
     _standings_cache,
     _teams_cache,
@@ -14,11 +18,14 @@ from app.services.memory_cache import (
     _gamelogs_cache,
     cached_game_feed,
     cached_game_content,
+    cached_player,
     cached_schedule,
     cached_standings,
     cached_team_info,
+    cached_team_leaders,
     cached_team_schedule,
     cached_matchup_analysis,
+    cached_pitcher_game_logs,
     cached_player_gamelogs,
     clear_game_cache,
     clear_schedule_cache,
@@ -26,6 +33,8 @@ from app.services.memory_cache import (
     clear_matchup_cache,
     clear_gamelogs_cache,
     get_cache_stats,
+    get_or_fetch_game_feed_bytes,
+    reset_cache_counters,
 )
 
 
@@ -682,3 +691,147 @@ class TestGetCacheStats:
         assert stats["teams"]["ttl"] == 300
         assert stats["matchup"]["ttl"] == 1800
         assert stats["gamelogs"]["ttl"] == 120
+
+
+# ============================================================================
+# Shared fetch: copies, concurrent misses, failures, counters
+# ============================================================================
+
+
+class TestSharedCacheBehavior:
+    @pytest.fixture(autouse=True)
+    def fresh_state(self):
+        reset_cache_counters()
+        _player_cache.clear()
+        _game_feed_bytes_cache.clear()
+        yield
+        reset_cache_counters()
+        _player_cache.clear()
+        _game_feed_bytes_cache.clear()
+
+    async def test_callers_get_isolated_copies(self):
+        class MockClient:
+            @cached_game_feed
+            async def get_feed(self, game_id: int):
+                return {"plays": [1]}
+
+        client = MockClient()
+        first = await client.get_feed(1)
+        first["plays"].append(2)
+
+        assert await client.get_feed(1) == {"plays": [1]}
+
+    async def test_concurrent_misses_share_one_fetch(self):
+        calls = 0
+        release = asyncio.Event()
+
+        class MockClient:
+            @cached_game_content
+            async def get_content(self, game_id: int):
+                nonlocal calls
+                calls += 1
+                await release.wait()
+                return {"id": game_id}
+
+        client = MockClient()
+        waiters = [asyncio.create_task(client.get_content(7)) for _ in range(5)]
+        await asyncio.sleep(0)
+        release.set()
+        results = await asyncio.gather(*waiters)
+
+        assert calls == 1
+        assert results == [{"id": 7}] * 5
+        assert results[0] is not results[1]
+        stats = get_cache_stats()["game_content"]
+        assert (stats["misses"], stats["coalesced"], stats["hits"]) == (1, 4, 0)
+
+    async def test_failures_are_not_cached(self):
+        attempts = 0
+
+        class MockClient:
+            @cached_player
+            async def get_player(self, player_id: int):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise RuntimeError("upstream down")
+                return {"id": player_id}
+
+        client = MockClient()
+        with pytest.raises(RuntimeError):
+            await client.get_player(1)
+
+        assert await client.get_player(1) == {"id": 1}
+        stats = get_cache_stats()["player"]
+        assert (stats["errors"], stats["misses"]) == (1, 2)
+
+    async def test_cancelled_caller_does_not_cancel_shared_fetch(self):
+        release = asyncio.Event()
+
+        class MockClient:
+            @cached_team_leaders
+            async def get_leaders(self, team_id: int, season: int):
+                await release.wait()
+                return [{"team": team_id}]
+
+        client = MockClient()
+        leader = asyncio.create_task(client.get_leaders(1, 2026))
+        follower = asyncio.create_task(client.get_leaders(1, 2026))
+        await asyncio.sleep(0)
+        leader.cancel()
+        release.set()
+
+        assert await follower == [{"team": 1}]
+        with pytest.raises(asyncio.CancelledError):
+            await leader
+        assert await client.get_leaders(1, 2026) == [{"team": 1}]
+        assert get_cache_stats()["teams"]["hits"] == 1
+
+    async def test_stats_report_counters_and_hit_rate(self):
+        class MockClient:
+            @cached_player
+            async def get_player(self, player_id: int):
+                return {"id": player_id}
+
+        client = MockClient()
+        await client.get_player(1)
+        await client.get_player(1)
+        await client.get_player(1)
+
+        player = get_cache_stats()["player"]
+        assert (player["hits"], player["misses"], player["hit_rate"]) == (2, 1, 0.667)
+        assert get_cache_stats()["final_boxscore"]["hit_rate"] is None
+
+    async def test_feed_bytes_share_one_fetch_and_report_cache_state(self):
+        fetches = 0
+
+        async def fetch():
+            nonlocal fetches
+            fetches += 1
+            await asyncio.sleep(0)
+            return {"a": 1}
+
+        results = await asyncio.gather(
+            *(get_or_fetch_game_feed_bytes(5, fetch) for _ in range(3))
+        )
+
+        assert fetches == 1
+        assert results == [(b'{"a":1}', False)] * 3
+        assert await get_or_fetch_game_feed_bytes(5, fetch) == (b'{"a":1}', True)
+
+    async def test_pitcher_game_log_key_ignores_id_order(self):
+        calls = 0
+
+        class MockClient:
+            @cached_pitcher_game_logs
+            async def get_logs(self, pitcher_ids, season, game_type="R"):
+                nonlocal calls
+                calls += 1
+                return {"people": []}
+
+        client = MockClient()
+        await client.get_logs([2, 1], 2026)
+        await client.get_logs([1, 2], 2026)
+        await client.get_logs([1, 2], 2026, "S")
+
+        assert calls == 2

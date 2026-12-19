@@ -1,0 +1,5 @@
+# Optional experiment dependencies: install ONLY on the approved personal machine.
+# Never add these to production requirements or the company's offline test setup.
+# Key runtime versions are recorded in reports; this is not a complete lockfile.
+sentence-transformers==5.1.2
+huggingface-hub==0.36.0

@@ -9,8 +9,9 @@ leaves this module, so the response is usable with or without AI narration.
 import asyncio
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.models.preview_story import PreviewStory, StoryTeam
 from app.services.game_trivia import build_trivia
 from app.services.matchup_context import (
     build_expected_rate,
@@ -19,6 +20,8 @@ from app.services.matchup_context import (
     composite_confidence,
 )
 from app.services.mlb_client import MLBStatsClient, get_mlb_client
+from app.services.preview_narrative import narrate
+from app.services.preview_storylines import build_storylines, template_narrative
 
 router = APIRouter()
 
@@ -48,15 +51,7 @@ async def _lineup_from_recent_game(
     Lineups are not posted until a few hours before first pitch, so a preview
     requested earlier falls back to whoever started last time out.
     """
-    schedule = await mlb_client._get(
-        "/schedule",
-        params={
-            "teamId": team_id,
-            "sportId": 1,
-            "season": season,
-            "gameType": "R,F,D,L,W,P",
-        },
-    )
+    schedule = await mlb_client.get_team_season_schedule(team_id, season)
 
     finals = [
         game
@@ -67,9 +62,7 @@ async def _lineup_from_recent_game(
     if not finals:
         return []
 
-    boxscore = await mlb_client._get(
-        f"/game/{finals[-1]['gamePk']}/boxscore", params={}
-    )
+    boxscore = await mlb_client.get_final_boxscore_raw(finals[-1]["gamePk"])
 
     for side in ("home", "away"):
         team_box = boxscore.get("teams", {}).get(side, {})
@@ -305,15 +298,7 @@ async def _fetch_trivia(
     fewer line.
     """
     standings, series, away_leaders, home_leaders = await asyncio.gather(
-        mlb_client._get(
-            "/standings",
-            params={
-                "leagueId": "103,104",
-                "season": season,
-                "standingsTypes": "regularSeason",
-                "hydrate": "team(division)",
-            },
-        ),
+        mlb_client.get_league_standings(season),
         mlb_client.get_head_to_head_schedule(away_id, home_id, season),
         mlb_client.get_team_leaders(away_id, season),
         mlb_client.get_team_leaders(home_id, season),
@@ -351,14 +336,7 @@ async def get_game_preview(
     `lineups_posted` flag reports which source was used.
     """
     try:
-        schedule = await mlb_client._get(
-            "/schedule",
-            params={
-                "gamePk": game_id,
-                "sportId": 1,
-                "hydrate": "probablePitcher,lineups,team",
-            },
-        )
+        schedule = await mlb_client.get_preview_game_schedule(game_id)
         game = schedule["dates"][0]["games"][0]
     except (KeyError, IndexError):
         raise HTTPException(status_code=404, detail=f"Game {game_id} not found")
@@ -424,3 +402,104 @@ async def get_game_preview(
             "lineup": home_rows,
         },
     }
+
+
+async def _starter_logs(
+    mlb_client: MLBStatsClient, pitcher: dict[str, Any], season: int
+) -> Optional[dict[str, Any]]:
+    if not pitcher.get("id"):
+        return None
+    logs = await mlb_client.get_player_gamelogs(pitcher["id"], season)
+    return {
+        "id": pitcher["id"],
+        "name": pitcher.get("name"),
+        "logs": [split.model_dump() for split in logs.get("pitchingSplits", [])],
+    }
+
+
+@router.get("/{game_id}/preview/story", response_model=PreviewStory)
+async def get_preview_story(
+    game_id: int,
+    request: Request,
+    include_narrative: bool = Query(
+        default=False,
+        description="Ask the model for a narrative; falls back to the template on any failure",
+    ),
+    mlb_client: MLBStatsClient = Depends(get_mlb_client),
+) -> PreviewStory:
+    """
+    What is at stake before first pitch: the race, recent form, the season
+    series and each probable starter's last few outings.
+
+    Each storyline has template text, the facts behind it and chart series.
+    Only scheduled and live games have a story; a final game returns 409.
+    """
+    try:
+        schedule = await mlb_client.get_preview_game_schedule(game_id)
+        game = schedule["dates"][0]["games"][0]
+    except (KeyError, IndexError):
+        raise HTTPException(status_code=404, detail=f"Game {game_id} not found")
+    except Exception:
+        raise HTTPException(status_code=502, detail="upstream_unavailable")
+
+    status = game.get("status") or {}
+    if status.get("abstractGameState") == "Final":
+        raise HTTPException(status_code=409, detail="story_unavailable_for_final_game")
+
+    game_date = game.get("officialDate") or (game.get("gameDate") or "")[:10]
+    season = _as_season(game.get("season")) or _as_season(game_date[:4])
+    if season is None:
+        raise HTTPException(status_code=502, detail="upstream_unavailable")
+
+    sides = _extract_sides(game)
+    away = {"team_id": sides["away"]["team_id"], "team_name": sides["away"]["team_name"]}
+    home = {"team_id": sides["home"]["team_id"], "team_name": sides["home"]["team_name"]}
+
+    # Each payload feeds different storylines, so failures are dropped one by one.
+    results = await asyncio.gather(
+        mlb_client.get_league_standings(season),
+        mlb_client.get_team_season_schedule(away["team_id"], season),
+        mlb_client.get_team_season_schedule(home["team_id"], season),
+        mlb_client.get_head_to_head_schedule(away["team_id"], home["team_id"], season),
+        _starter_logs(mlb_client, sides["away"]["pitcher"], season),
+        _starter_logs(mlb_client, sides["home"]["pitcher"], season),
+        return_exceptions=True,
+    )
+    standings, away_schedule, home_schedule, h2h, *starters = (
+        None if isinstance(result, BaseException) else result for result in results
+    )
+
+    storylines = build_storylines(
+        game_pk=game_id,
+        game_date=game_date,
+        game_type=game.get("gameType") or "R",
+        game_number=game.get("gameNumber") or 1,
+        away=away,
+        home=home,
+        standings=standings,
+        away_schedule=away_schedule,
+        home_schedule=home_schedule,
+        h2h_schedule=h2h,
+        starters=[s for s in starters if s],
+    )
+    story = PreviewStory(
+        game_id=game_id,
+        game_date=game.get("gameDate"),
+        status=status.get("detailedState"),
+        away=StoryTeam(**away),
+        home=StoryTeam(**home),
+        storylines=storylines,
+        narrative=template_narrative(storylines),
+        narrative_source="template" if storylines else None,
+    )
+    if include_narrative:
+        identity = request.client.host if request.client else "anonymous"
+        story.narrative, story.narrative_source = await narrate(story, identity)
+    return story
+
+
+def _as_season(raw: Any) -> Optional[int]:
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None

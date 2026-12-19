@@ -7,6 +7,24 @@ on:
         branches: [main]
 
 jobs:
+    eval-offline:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.12"
+                  cache: "pip"
+            - name: Install dependencies
+              run: python -m pip install -r requirements.txt
+            - name: Validate eval dataset and test harness offline
+              run: |
+                  python -m eval --validate-only
+                  python -m pytest tests/test_eval_offline.py -q
+              env:
+                  DATABASE_URL: postgresql://test:test@localhost/test
+                  COPILOT_MOCK_LLM_ENABLED: "false"
+
     test:
         runs-on: ubuntu-latest
 

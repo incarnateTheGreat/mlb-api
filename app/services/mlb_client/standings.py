@@ -10,9 +10,8 @@ from typing import Any
 import httpx
 
 from app.league_metadata import MLB_LEAGUE_IDS
-from app.services.memory_cache import cached_standings
+from app.services.memory_cache import cached_league_standings, cached_standings
 from app.services.mlb_client.base import BaseMLBClient, get_ssl_context
-
 
 class StandingsView(str, Enum):
     """Available standings view presets."""
@@ -56,6 +55,19 @@ class StandingsMixin(BaseMLBClient):
 
     # BDF transform API for pre-processed standings data
     _BDF_STANDINGS_URL = "https://bdfed.stitch.mlbinfra.com/bdfed/transform-mlb-standings"
+
+    @cached_league_standings
+    async def get_league_standings(self, season: int) -> dict[str, Any]:
+        """Stats API regular-season standings for both leagues, with each team's division."""
+        return await self._get(
+            "/standings",
+            params={
+                "leagueId": "103,104",
+                "season": season,
+                "standingsTypes": "regularSeason",
+                "hydrate": "team(division)",
+            },
+        )
 
     @cached_standings
     async def get_standings(

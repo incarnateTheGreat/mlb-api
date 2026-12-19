@@ -12,7 +12,7 @@ httpx>=0.26.0
 # TLS trust via the OS certificate store rather than certifi's bundle.
 # Required so certificate verification can stay ON behind TLS-inspecting
 # corporate proxies, whose root CA lives in the system keychain only.
-truststore>=0.9.0
+truststore>=0.10.5
 
 # In-memory caching with TTL
 cachetools>=5.3.0
@@ -31,7 +31,7 @@ pydantic-settings>=2.1.0
 python-dotenv>=1.0.0
 
 # AI
-anthropic>=0.18.0
+anthropic>=2.18.0,<3  # 2.x removed messages.create(temperature=...)
 
 # Web Push notifications (VAPID-signed messages to browser push services)
 pywebpush>=2.0.0
@@ -41,6 +41,10 @@ pillow>=10.0.0
 
 # Math/stats (for sabermetrics)
 numpy>=1.26.0
+
+# Local text embeddings for vector retrieval (ONNX on CPU). Imported, and its
+# ~67 MB model downloaded, only when RAG_RETRIEVAL_MODE is shadow or hybrid.
+fastembed>=0.9.1,<0.10
 
 # Development
 pytest>=7.4.0

@@ -1,0 +1,29 @@
+{
+  "version": "1.0.0",
+  "cases": [
+    {"id":"woba_definition","category":"direct","query":"What is weighted on-base average wOBA?","section":"wOBA: weighted on-base average","phrases":["average contribution to scoring runs"],"url_suffix":"weighted-on-base-average"},
+    {"id":"woba_weights","category":"direct","query":"Do wOBA weights change by season?","section":"wOBA calculation: season-specific weights","phrases":["season-specific weight","no current-season coefficients"],"url_suffix":"weighted-on-base-average"},
+    {"id":"woba_walks","category":"distinction","query":"Are intentional walks included in the wOBA calculation?","section":"wOBA calculation: season-specific weights","phrases":["excluded from both numerator and denominator"],"url_suffix":"weighted-on-base-average"},
+    {"id":"wrc_scale","category":"direct","query":"What does a wRC+ of 120 mean?","section":"wRC+: weighted runs created plus","phrases":["20 percent above average"],"url_suffix":"weighted-runs-created-plus"},
+    {"id":"ops_plus_context","category":"direct","query":"Does OPS+ adjust for league and ballpark context?","section":"OPS+: adjusted on-base plus slugging","phrases":["100 representing league average"],"url_suffix":"on-base-plus-slugging-plus"},
+    {"id":"babip_definition","category":"direct","query":"What does BABIP measure?","section":"BABIP: batting average on balls in play","phrases":["excluding home runs"],"url_suffix":"babip"},
+    {"id":"war_variants","category":"direct","query":"How do fWAR and bWAR differ?","section":"WAR provider variants: fWAR and bWAR","phrases":["FanGraphs uses FIP","Baseball-Reference uses runs allowed"],"url_suffix":"wins-above-replacement"},
+    {"id":"fip_components","category":"distinction","query":"Does FIP use strikes or strikeouts?","section":"FIP: fielding independent pitching","phrases":["strikeouts, walks, hit-by-pitches, and home runs"],"url_suffix":"fielding-independent-pitching"},
+    {"id":"ops_arithmetic","category":"distinction","query":"How do I calculate OPS from OBP and SLG?","section":"OPS: on-base plus slugging","phrases":[".350 and SLG of .450"],"url_suffix":"on-base-plus-slugging"},
+    {"id":"babip_homers","category":"distinction","query":"Do home runs count in BABIP?","section":"BABIP: batting average on balls in play","phrases":["Strikeouts and home runs are outside"],"url_suffix":"babip"},
+    {"id":"babip_luck","category":"distinction","query":"Does a high BABIP prove a hitter was lucky?","section":"BABIP interpretation: skill and small samples","phrases":["does not prove","Skill can affect BABIP"],"url_suffix":"babip"},
+    {"id":"ops_plus_raw_ratio","category":"distinction","query":"Is OPS+ just a percentage comparison between two raw OPS values?","section":"OPS+: adjusted on-base plus slugging","phrases":["not a player's raw OPS or an unadjusted percentage"],"url_suffix":"on-base-plus-slugging-plus"},
+    {"id":"woba_plain_language","category":"paraphrase","query":"Which stat accounts for walks and gives extra credit for more valuable hits?","section":"wOBA: weighted on-base average","phrases":["weighting outcomes","unintentional walks"],"url_suffix":"weighted-on-base-average"},
+    {"id":"wrc_plain_language","category":"paraphrase","query":"Which batting measure compares run production across stadiums and eras with average set to one hundred?","section":"wRC+: weighted runs created plus","phrases":["League average is 100"],"url_suffix":"weighted-runs-created-plus"},
+    {"id":"babip_plain_language","category":"paraphrase","query":"How often does contact that stays in the field turn into a hit?","section":"BABIP: batting average on balls in play","phrases":["excluding home runs"],"url_suffix":"babip"},
+    {"id":"sample_plain_language","category":"paraphrase","query":"A few grounders found holes this week. Does that establish a lasting improvement in ability?","section":"BABIP interpretation: skill and small samples","phrases":["small sample is not proof"],"url_suffix":"babip"},
+    {"id":"war_plain_language","category":"paraphrase","query":"Is value above replacement the same as value above an average player?","section":"WAR: wins above replacement","phrases":["not an average player"],"url_suffix":"wins-above-replacement"},
+    {"id":"fip_prediction","category":"paraphrase","query":"Can fielding independent pitching promise next year's earned run average?","section":"FIP: fielding independent pitching","phrases":["not a guarantee of future ERA"],"url_suffix":"fielding-independent-pitching"},
+    {"id":"obp_errors","category":"distinction","query":"Does reaching on an error improve on-base percentage?","section":"OBP: on-base percentage","phrases":["does not count as a successful time on base"],"url_suffix":"on-base-percentage"},
+    {"id":"slg_bases","category":"distinction","query":"Does a double's SLG weight mean twice the run value of a single?","section":"SLG worked example: total bases, not hits","phrases":["weights bases, not run value"],"url_suffix":"slugging-percentage"},
+    {"id":"live_leader","category":"unsupported","query":"Who leads MLB in OPS+ today?"},
+    {"id":"season_coefficients","category":"unsupported","query":"Give the exact 2026 wOBA coefficients for each batting event."},
+    {"id":"player_prediction","category":"unsupported","query":"What exact BABIP will my favorite hitter post next month?"},
+    {"id":"unrelated","category":"unsupported","query":"How do I repair a leaking kitchen faucet?"}
+  ]
+}

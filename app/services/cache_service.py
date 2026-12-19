@@ -207,9 +207,24 @@ async def get_cached_game_summary(
     """Get a cached game summary."""
     # Using dict here instead of GameSummary to avoid circular imports
     # The router will validate with Pydantic
+    return await get_cached_data(db, "game_summary", str(game_id))
+
+
+async def cache_game_summary(
+    db: AsyncSession,
+    game_id: int,
+    summary_data: dict,
+    ttl_seconds: int = 3600,  # 1 hour default for game summaries
+) -> None:
+    """Cache a game summary."""
+    await cache_data(db, "game_summary", str(game_id), summary_data, ttl_seconds)
+
+
+async def get_cached_data(db: AsyncSession, cache_type: str, cache_key: str) -> Optional[dict]:
+    """Unexpired saved JSON for one entry, or None."""
     stmt = select(CachedResponse).where(
-        CachedResponse.cache_type == "game_summary",
-        CachedResponse.cache_key == str(game_id),
+        CachedResponse.cache_type == cache_type,
+        CachedResponse.cache_key == cache_key,
         CachedResponse.expires_at > datetime.utcnow(),
     )
     
@@ -221,25 +236,22 @@ async def get_cached_game_summary(
     return None
 
 
-async def cache_game_summary(
-    db: AsyncSession,
-    game_id: int,
-    summary_data: dict,
-    ttl_seconds: int = 3600,  # 1 hour default for game summaries
+async def cache_data(
+    db: AsyncSession, cache_type: str, cache_key: str, data: dict, ttl_seconds: int,
 ) -> None:
-    """Cache a game summary."""
+    """Save JSON for one entry, replacing any earlier copy."""
     expires_at = datetime.utcnow() + timedelta(seconds=ttl_seconds)
     
     stmt = pg_insert(CachedResponse).values(
-        cache_type="game_summary",
-        cache_key=str(game_id),
-        data=summary_data,
+        cache_type=cache_type,
+        cache_key=cache_key,
+        data=data,
         created_at=datetime.utcnow(),
         expires_at=expires_at,
     ).on_conflict_do_update(
         index_elements=["cache_type", "cache_key"],
         set_={
-            "data": summary_data,
+            "data": data,
             "expires_at": expires_at,
         }
     )
