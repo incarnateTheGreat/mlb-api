@@ -7,11 +7,12 @@ leaves this module, so the response is usable with or without AI narration.
 """
 
 import asyncio
+from datetime import date, timedelta
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.services.game_trivia import build_trivia
+from app.services.game_trivia import build_trivia, summarize_recent_form
 from app.services.matchup_context import (
     build_expected_rate,
     build_h2h_context,
@@ -25,6 +26,10 @@ router = APIRouter()
 # The preview fans out to roughly four upstream calls per batter. Cap the
 # concurrency so a single request cannot saturate the MLB API connection pool.
 _MAX_CONCURRENT_LOOKUPS = 8
+
+# Wide enough to hold ten games across the All-Star break or a run of
+# off-days, narrow enough not to pull the whole season.
+_RECENT_FORM_WINDOW = timedelta(days=30)
 
 
 def _parse_rate(raw: Any) -> Optional[float]:
@@ -333,6 +338,45 @@ async def _fetch_trivia(
     )
 
 
+def _game_season(game: dict[str, Any], fallback: int) -> int:
+    """The season the game belongs to, which the query default may not match."""
+    try:
+        return int(game.get("season"))
+    except (TypeError, ValueError):
+        return fallback
+
+
+async def _fetch_recent_form(
+    mlb_client: MLBStatsClient,
+    game: dict[str, Any],
+    team_id: int,
+    season: int,
+) -> Optional[dict[str, Any]]:
+    """
+    One club's results leading into this game.
+
+    Garnish like the trivia block: an upstream failure returns None rather
+    than costing the matchup table. Only the game's own season is used, so
+    an Opening Day preview has no form instead of last September's.
+    """
+    try:
+        game_day = date.fromisoformat(game["officialDate"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    try:
+        schedule = await mlb_client.get_team_schedule(
+            team_id,
+            game_day - _RECENT_FORM_WINDOW,
+            game_day,
+            season,
+        )
+    except Exception:
+        return None
+
+    return summarize_recent_form(schedule, team_id, game)
+
+
 @router.get("/{game_id}/preview")
 async def get_game_preview(
     game_id: int,
@@ -381,9 +425,11 @@ async def get_game_preview(
         league_rates = {}
     league_avg = league_rates.get("avg")
 
+    game_season = _game_season(game, season)
+
     # Each lineup faces the opposing team's starter.
     semaphore = asyncio.Semaphore(_MAX_CONCURRENT_LOOKUPS)
-    away_rows, home_rows, trivia = await asyncio.gather(
+    away_rows, home_rows, trivia, away_form, home_form = await asyncio.gather(
         _build_side(
             mlb_client,
             semaphore,
@@ -403,6 +449,12 @@ async def get_game_preview(
         _fetch_trivia(
             mlb_client, sides["away"]["team_id"], sides["home"]["team_id"], season
         ),
+        _fetch_recent_form(
+            mlb_client, game, sides["away"]["team_id"], game_season
+        ),
+        _fetch_recent_form(
+            mlb_client, game, sides["home"]["team_id"], game_season
+        ),
     )
 
     return {
@@ -411,6 +463,7 @@ async def get_game_preview(
         "game_date": game.get("gameDate"),
         "lineups_posted": lineups_posted,
         "trivia": trivia,
+        "recent_form": {"away": away_form, "home": home_form},
         "away": {
             "team_id": sides["away"]["team_id"],
             "team_name": sides["away"]["team_name"],

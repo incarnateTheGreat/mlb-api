@@ -71,6 +71,11 @@ _matchup_cache: TTLCache = TTLCache(maxsize=200, ttl=1800)
 # Short TTL because gamelogs include live game data that updates during games
 _gamelogs_cache: TTLCache = TTLCache(maxsize=200, ttl=120)
 
+# Division race cache: 15 min TTL, max 30 entries (6 divisions x a few seasons)
+# A season-long race gains at most one point per day, and building it costs
+# a full-season schedule request
+_division_race_cache: TTLCache = TTLCache(maxsize=30, ttl=900)
+
 
 # ============================================================================
 # Cache Decorators
@@ -391,6 +396,30 @@ def cached_standings(func: Callable[..., T]) -> Callable[..., T]:
         _standings_cache[cache_key] = result
         return result
     
+    return wrapper
+
+
+def cached_division_race(func: Callable[..., T]) -> Callable[..., T]:
+    """
+    Decorator to cache a built division race per season and division.
+
+    A None result (unknown division) is not cached, so a transient upstream
+    gap does not stick for the full TTL.
+    """
+    @wraps(func)
+    async def wrapper(client: Any, year: int, division_id: int) -> T:
+        cache_key = f"division_race:{year}:{division_id}"
+
+        if cache_key in _division_race_cache:
+            return _division_race_cache[cache_key]
+
+        result = await func(client, year, division_id)
+
+        if result is not None:
+            _division_race_cache[cache_key] = result
+
+        return result
+
     return wrapper
 
 
