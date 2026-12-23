@@ -2149,6 +2149,136 @@
         },
         "title": "VideoTag",
         "type": "object"
+      },
+      "WinProbabilityPlay": {
+        "additionalProperties": true,
+        "properties": {
+          "at_bat_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Bat Index"
+          },
+          "away_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Away Score"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "half": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Half"
+          },
+          "home_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Score"
+          },
+          "home_win_probability": {
+            "title": "Home Win Probability",
+            "type": "number"
+          },
+          "home_win_probability_added": {
+            "title": "Home Win Probability Added",
+            "type": "number"
+          },
+          "inning": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inning"
+          },
+          "is_scoring_play": {
+            "title": "Is Scoring Play",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at_bat_index",
+          "inning",
+          "half",
+          "home_win_probability",
+          "home_win_probability_added",
+          "event",
+          "description",
+          "away_score",
+          "home_score",
+          "is_scoring_play"
+        ],
+        "title": "WinProbabilityPlay",
+        "type": "object"
+      },
+      "WinProbabilityResponseContract": {
+        "additionalProperties": true,
+        "properties": {
+          "game_id": {
+            "title": "Game Id",
+            "type": "integer"
+          },
+          "plays": {
+            "items": {
+              "$ref": "#/components/schemas/WinProbabilityPlay"
+            },
+            "title": "Plays",
+            "type": "array"
+          }
+        },
+        "required": [
+          "game_id",
+          "plays"
+        ],
+        "title": "WinProbabilityResponseContract",
+        "type": "object"
       }
     }
   },
@@ -2836,6 +2966,50 @@
           }
         },
         "summary": "Get Game Summary",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/{game_id}/win-probability": {
+      "get": {
+        "description": "The home side's chance of winning after each completed play.\n\nEmpty before first pitch. Upstream failures are reported as 502 without\nechoing the upstream error.",
+        "operationId": "get_win_probability_games__game_id__win_probability_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Game Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WinProbabilityResponseContract"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Win Probability",
         "tags": [
           "games"
         ]

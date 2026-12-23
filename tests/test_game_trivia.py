@@ -335,6 +335,26 @@ class TestSeasonSeriesShape:
 
         assert series["last_meeting"]["date"] == "2025-09-24"
 
+    def test_lists_every_meeting_oldest_first_for_the_chart(self):
+        series = summarize_season_series(
+            self._six_game_series(), away_id=BREWERS, home_id=PADRES
+        )
+
+        assert [m["date"] for m in series["meetings"]] == [
+            "2025-06-06",
+            "2025-06-07",
+            "2025-06-08",
+            "2025-09-22",
+            "2025-09-23",
+            "2025-09-24",
+        ]
+        # Scores follow the clubs, not each night's home slot.
+        assert (
+            series["meetings"][0]["away_team_score"],
+            series["meetings"][0]["home_team_score"],
+        ) == (0, 2)
+        assert series["meetings"][3]["extra_innings"] is True
+
     def test_survives_games_with_no_score_recorded(self):
         # Wins still tally; run-derived facts simply skip the bad row.
         series = summarize_season_series(

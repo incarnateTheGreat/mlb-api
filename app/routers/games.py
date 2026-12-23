@@ -17,7 +17,7 @@ from datetime import date as date_type
 import asyncio
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -43,7 +43,9 @@ from app.models.contracts import (
     DailyScheduleResponseContract,
     ScheduleRangeResponseContract,
     ScheduleRawResponseContract,
+    WinProbabilityResponseContract,
 )
+from app.services.win_probability import summarize_win_probability
 from app.utils import process_schedule_response
 
 router = APIRouter()
@@ -247,6 +249,30 @@ async def get_game_feed(
             status_code=404,
             detail=f"Game {game_id} not found or error fetching data: {str(e)}",
         )
+
+
+@router.get("/{game_id}/win-probability", response_model=WinProbabilityResponseContract)
+async def get_win_probability(
+    game_id: Annotated[int, Path(gt=0)],
+    mlb_client: Annotated[MLBStatsClient, Depends(get_mlb_client)],
+) -> dict:
+    """
+    The home side's chance of winning after each completed play.
+
+    Empty before first pitch. Upstream failures are reported as 502 without
+    echoing the upstream error.
+    """
+    try:
+        plays = await mlb_client.get_win_probability(game_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail="Upstream error fetching win probability"
+        ) from exc
+
+    if not isinstance(plays, list):
+        plays = []
+
+    return {"game_id": game_id, "plays": summarize_win_probability(plays)}
 
 
 @router.get("/{game_id}/boxscore", response_model=GameBoxscore)

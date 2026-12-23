@@ -38,6 +38,24 @@ class GamesMixin:
         for faster JSON serialization.
         """
         return await self._get_live(f"/game/{game_id}/feed/live", params={"language": "en"})
+
+    async def get_win_probability(self, game_id: int) -> list[dict[str, Any]]:
+        """
+        Home win probability after every play.
+
+        `fields` trims each play's pitch-by-pitch detail, taking a nine-inning
+        game from roughly 1 MB to 25 KB.
+        """
+        return await self._get(
+            f"/game/{game_id}/winProbability",
+            params={
+                "fields": (
+                    "homeTeamWinProbability,homeTeamWinProbabilityAdded,"
+                    "result,event,description,awayScore,homeScore,"
+                    "about,atBatIndex,halfInning,inning,isScoringPlay,isComplete"
+                ),
+            },
+        )
     
     async def get_game_boxscore(self, game_id: int) -> GameBoxscore:
         """

@@ -237,6 +237,8 @@ def summarize_season_series(
         "host_wins": host_wins,
         "largest_margin": widest,
         "last_meeting": meetings[-1] if meetings else None,
+        # Every meeting, oldest first, for the season series chart.
+        "meetings": meetings,
     }
 
 
