@@ -76,6 +76,16 @@ _gamelogs_cache: TTLCache = TTLCache(maxsize=200, ttl=120)
 # a full-season schedule request
 _division_race_cache: TTLCache = TTLCache(maxsize=30, ttl=900)
 
+# Win probability, live games: 15 second TTL
+# MLB recomputes it once per completed plate appearance, so this keeps a live
+# chart within one play of the game while capping upstream calls at four a
+# minute per game, however many people are watching.
+_win_probability_live_cache: TTLCache = TTLCache(maxsize=200, ttl=15)
+
+# Win probability, final games: 6 hour TTL
+# A final game never changes again; the TTL only bounds memory.
+_win_probability_final_cache: TTLCache = TTLCache(maxsize=500, ttl=6 * 60 * 60)
+
 
 # ============================================================================
 # Cache Decorators
@@ -775,6 +785,36 @@ def clear_gamelogs_cache(player_id: Optional[int] = None) -> int:
     return cleared
 
 
+def get_cached_win_probability(game_id: int) -> Optional[dict[str, Any]]:
+    """A game's shaped win probability, from whichever tier holds it."""
+    final = _win_probability_final_cache.get(game_id)
+
+    if final is not None:
+        return final
+
+    return _win_probability_live_cache.get(game_id)
+
+
+def cache_win_probability(
+    game_id: int, value: dict[str, Any], *, final: bool
+) -> None:
+    """Store a final game for hours and a live one for a single play."""
+    if final:
+        _win_probability_live_cache.pop(game_id, None)
+        _win_probability_final_cache[game_id] = value
+    else:
+        _win_probability_live_cache[game_id] = value
+
+
+def clear_win_probability_cache() -> int:
+    """Drop every cached win probability. Returns the number removed."""
+    cleared = len(_win_probability_live_cache) + len(_win_probability_final_cache)
+    _win_probability_live_cache.clear()
+    _win_probability_final_cache.clear()
+
+    return cleared
+
+
 def get_cache_stats() -> dict[str, Any]:
     """
     Get cache statistics for monitoring.
@@ -821,5 +861,15 @@ def get_cache_stats() -> dict[str, Any]:
             "size": len(_gamelogs_cache),
             "maxsize": _gamelogs_cache.maxsize,
             "ttl": _gamelogs_cache.ttl,
+        },
+        "win_probability_live": {
+            "size": len(_win_probability_live_cache),
+            "maxsize": _win_probability_live_cache.maxsize,
+            "ttl": _win_probability_live_cache.ttl,
+        },
+        "win_probability_final": {
+            "size": len(_win_probability_final_cache),
+            "maxsize": _win_probability_final_cache.maxsize,
+            "ttl": _win_probability_final_cache.ttl,
         },
     }

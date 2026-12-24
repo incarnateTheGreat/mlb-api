@@ -31,6 +31,8 @@ from app.services.cache_service import (
 from app.services.memory_cache import (
     get_cached_game_feed_bytes,
     cache_game_feed_bytes,
+    get_cached_win_probability,
+    cache_win_probability,
 )
 from app.models.game import (
     GameBoxscore,
@@ -261,18 +263,36 @@ async def get_win_probability(
 
     Empty before first pitch. Upstream failures are reported as 502 without
     echoing the upstream error.
+
+    Cached per play while the game is live and for hours once it is final,
+    so a busy game page costs MLB a few requests a minute at most.
     """
-    try:
-        plays = await mlb_client.get_win_probability(game_id)
-    except Exception as exc:
+    cached = get_cached_win_probability(game_id)
+
+    if cached is not None:
+        return cached
+
+    plays, state = await asyncio.gather(
+        mlb_client.get_win_probability(game_id),
+        mlb_client.get_coded_game_state(game_id),
+        return_exceptions=True,
+    )
+
+    if isinstance(plays, Exception):
         raise HTTPException(
             status_code=502, detail="Upstream error fetching win probability"
-        ) from exc
+        ) from plays
 
     if not isinstance(plays, list):
         plays = []
 
-    return {"game_id": game_id, "plays": summarize_win_probability(plays)}
+    body = {"game_id": game_id, "plays": summarize_win_probability(plays)}
+
+    # A failed status lookup just means the short-lived tier.
+    is_final = state == "F" and len(body["plays"]) > 0
+    cache_win_probability(game_id, body, final=is_final)
+
+    return body
 
 
 @router.get("/{game_id}/boxscore", response_model=GameBoxscore)

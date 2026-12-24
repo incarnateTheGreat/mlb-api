@@ -9,6 +9,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.memory_cache import (
+    _win_probability_final_cache,
+    _win_probability_live_cache,
+    clear_win_probability_cache,
+)
 from app.services.mlb_client import get_mlb_client
 from app.services.win_probability import summarize_win_probability
 
@@ -95,9 +100,11 @@ class TestSummarizeWinProbability:
 
 
 class _FakeClient:
-    def __init__(self, plays=None, error=None):
+    def __init__(self, plays=None, error=None, state="I", state_error=None):
         self.plays = plays if plays is not None else [_play(0, 52.2, 2.2)]
         self.error = error
+        self.state = state
+        self.state_error = state_error
         self.calls = []
 
     async def get_win_probability(self, game_id):
@@ -108,17 +115,25 @@ class _FakeClient:
 
         return self.plays
 
+    async def get_coded_game_state(self, game_id):
+        if self.state_error:
+            raise self.state_error
+
+        return self.state
+
 
 @pytest.fixture
 def api():
     previous = app.dependency_overrides.copy()
     holder = {"client": _FakeClient()}
     app.dependency_overrides[get_mlb_client] = lambda: holder["client"]
+    clear_win_probability_cache()
     client = TestClient(app)
 
     yield client, holder
 
     client.close()
+    clear_win_probability_cache()
     app.dependency_overrides.clear()
     app.dependency_overrides.update(previous)
 
@@ -151,3 +166,57 @@ class TestWinProbabilityRoute:
 
         assert response.status_code == 422
         assert holder["client"].calls == []
+
+
+class TestWinProbabilityCache:
+    def test_a_live_game_is_served_from_cache_within_a_play(self, api):
+        client, holder = api
+
+        first = client.get("/games/823493/win-probability")
+        second = client.get("/games/823493/win-probability")
+
+        assert first.json() == second.json()
+        assert holder["client"].calls == [823493]
+        assert 823493 in _win_probability_live_cache
+        assert 823493 not in _win_probability_final_cache
+
+    def test_a_final_game_is_kept_in_the_long_lived_tier(self, api):
+        client, holder = api
+        holder["client"] = _FakeClient(state="F")
+
+        client.get("/games/823493/win-probability")
+
+        assert 823493 in _win_probability_final_cache
+        assert 823493 not in _win_probability_live_cache
+
+    def test_a_final_game_without_plays_is_not_kept_for_hours(self, api):
+        # Postponed and cancelled games can read as final with no plays.
+        client, holder = api
+        holder["client"] = _FakeClient(plays=[], state="F")
+
+        client.get("/games/823493/win-probability")
+
+        assert 823493 not in _win_probability_final_cache
+        assert 823493 in _win_probability_live_cache
+
+    def test_a_failed_status_lookup_still_returns_the_plays(self, api):
+        client, holder = api
+        holder["client"] = _FakeClient(state_error=RuntimeError("status down"))
+
+        response = client.get("/games/823493/win-probability")
+
+        assert response.status_code == 200
+        assert len(response.json()["plays"]) == 1
+        assert 823493 in _win_probability_live_cache
+
+    def test_an_upstream_failure_is_not_cached(self, api):
+        client, holder = api
+        holder["client"] = _FakeClient(error=RuntimeError("upstream down"))
+
+        client.get("/games/823493/win-probability")
+
+        holder["client"] = _FakeClient()
+        response = client.get("/games/823493/win-probability")
+
+        assert response.status_code == 200
+        assert holder["client"].calls == [823493]
