@@ -131,6 +131,7 @@ def _meeting(
     """
     scores = _scores_by_team(game)
     return {
+        "game_id": game["gamePk"],
         "date": game.get("officialDate"),
         "away_team_score": scores.get(away_id),
         "home_team_score": scores.get(home_id),

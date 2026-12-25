@@ -5,6 +5,8 @@ Payload fragments are trimmed copies of real MLB responses for the 2026
 Brewers and Padres, so field names and value types match production.
 """
 
+import pytest
+
 from app.services.game_trivia import (
     build_trivia,
     find_team_record,
@@ -77,6 +79,7 @@ def _game(
     away, home = (brewers, padres) if hosted_by == PADRES else (padres, brewers)
 
     game = {
+        "gamePk": 777000,
         "gameType": game_type,
         "status": {"abstractGameState": state},
         "officialDate": date,
@@ -354,6 +357,29 @@ class TestSeasonSeriesShape:
             series["meetings"][0]["home_team_score"],
         ) == (0, 2)
         assert series["meetings"][3]["extra_innings"] is True
+
+    def test_preserves_each_game_id_even_for_same_day_meetings(self):
+        first = _game("R", "Final", BREWERS, 3, 1, date="2025-06-07")
+        second = _game("R", "Final", PADRES, 2, 5, date="2025-06-07")
+        first["gamePk"] = 777001
+        second["gamePk"] = 777002
+
+        series = summarize_season_series(
+            _schedule(first, second), away_id=BREWERS, home_id=PADRES
+        )
+
+        assert {m["game_id"] for m in series["meetings"]} == {777001, 777002}
+        assert series["last_meeting"]["game_id"] in {777001, 777002}
+        assert series["largest_margin"]["game_id"] == 777002
+
+    def test_requires_a_game_id_for_each_meeting(self):
+        game = _game("R", "Final", BREWERS, 3, 1)
+        del game["gamePk"]
+
+        with pytest.raises(KeyError, match="gamePk"):
+            summarize_season_series(
+                _schedule(game), away_id=BREWERS, home_id=PADRES
+            )
 
     def test_survives_games_with_no_score_recorded(self):
         # Wins still tally; run-derived facts simply skip the bad row.
