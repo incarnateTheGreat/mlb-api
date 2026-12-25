@@ -151,6 +151,139 @@
         "title": "DailyScheduleResponseContract",
         "type": "object"
       },
+      "DivisionRaceDivision": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "short_name": {
+            "title": "Short Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "short_name"
+        ],
+        "title": "DivisionRaceDivision",
+        "type": "object"
+      },
+      "DivisionRacePoint": {
+        "additionalProperties": true,
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "wins",
+          "losses"
+        ],
+        "title": "DivisionRacePoint",
+        "type": "object"
+      },
+      "DivisionRaceResponseContract": {
+        "additionalProperties": true,
+        "properties": {
+          "division": {
+            "$ref": "#/components/schemas/DivisionRaceDivision"
+          },
+          "season": {
+            "title": "Season",
+            "type": "integer"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/DivisionRaceTeam"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Through"
+          }
+        },
+        "required": [
+          "season",
+          "division",
+          "through",
+          "teams"
+        ],
+        "title": "DivisionRaceResponseContract",
+        "type": "object"
+      },
+      "DivisionRaceTeam": {
+        "additionalProperties": true,
+        "properties": {
+          "abbreviation": {
+            "title": "Abbreviation",
+            "type": "string"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/DivisionRacePoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "integer"
+          },
+          "team_name": {
+            "title": "Team Name",
+            "type": "string"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "team_id",
+          "name",
+          "team_name",
+          "abbreviation",
+          "wins",
+          "losses",
+          "points"
+        ],
+        "title": "DivisionRaceTeam",
+        "type": "object"
+      },
       "GameArticle": {
         "description": "Article content (recap or related).",
         "properties": {
@@ -2016,6 +2149,136 @@
         },
         "title": "VideoTag",
         "type": "object"
+      },
+      "WinProbabilityPlay": {
+        "additionalProperties": true,
+        "properties": {
+          "at_bat_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Bat Index"
+          },
+          "away_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Away Score"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "half": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Half"
+          },
+          "home_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Score"
+          },
+          "home_win_probability": {
+            "title": "Home Win Probability",
+            "type": "number"
+          },
+          "home_win_probability_added": {
+            "title": "Home Win Probability Added",
+            "type": "number"
+          },
+          "inning": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inning"
+          },
+          "is_scoring_play": {
+            "title": "Is Scoring Play",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at_bat_index",
+          "inning",
+          "half",
+          "home_win_probability",
+          "home_win_probability_added",
+          "event",
+          "description",
+          "away_score",
+          "home_score",
+          "is_scoring_play"
+        ],
+        "title": "WinProbabilityPlay",
+        "type": "object"
+      },
+      "WinProbabilityResponseContract": {
+        "additionalProperties": true,
+        "properties": {
+          "game_id": {
+            "title": "Game Id",
+            "type": "integer"
+          },
+          "plays": {
+            "items": {
+              "$ref": "#/components/schemas/WinProbabilityPlay"
+            },
+            "title": "Plays",
+            "type": "array"
+          }
+        },
+        "required": [
+          "game_id",
+          "plays"
+        ],
+        "title": "WinProbabilityResponseContract",
+        "type": "object"
       }
     }
   },
@@ -2703,6 +2966,50 @@
           }
         },
         "summary": "Get Game Summary",
+        "tags": [
+          "games"
+        ]
+      }
+    },
+    "/games/{game_id}/win-probability": {
+      "get": {
+        "description": "The home side's chance of winning after each completed play.\n\nEmpty before first pitch. Upstream failures are reported as 502 without\nechoing the upstream error.",
+        "operationId": "get_win_probability_games__game_id__win_probability_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Game Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WinProbabilityResponseContract"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Win Probability",
         "tags": [
           "games"
         ]
@@ -3597,6 +3904,68 @@
           }
         },
         "summary": "Get Standings",
+        "tags": [
+          "standings"
+        ]
+      }
+    },
+    "/standings/race": {
+      "get": {
+        "description": "Each club's running record through a season, for the division race chart.\n\nClubs come back in standings order; each has one point per day it played,\nholding its end-of-day wins and losses.",
+        "operationId": "get_division_race_standings_race_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "division_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Division Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2100,
+                  "minimum": 1900,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Year"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DivisionRaceResponseContract"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Division Race",
         "tags": [
           "standings"
         ]

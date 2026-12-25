@@ -54,6 +54,15 @@ class StandingsMixin(BaseMLBClient):
             "standingsTypes": "regularSeason",
         })
 
+    async def get_division_records(self, year: int) -> dict[str, Any]:
+        """Regular-season records grouped by division, with team and division names."""
+        return await self._get("/standings", params={
+            "leagueId": MLB_LEAGUE_IDS,
+            "season": year,
+            "standingsTypes": "regularSeason",
+            "hydrate": "team,division",
+        })
+
     # BDF transform API for pre-processed standings data
     _BDF_STANDINGS_URL = "https://bdfed.stitch.mlbinfra.com/bdfed/transform-mlb-standings"
 

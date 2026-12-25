@@ -5,11 +5,12 @@ Standings router — endpoints for MLB standings data.
 from typing import Annotated, Any, Optional
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.services.mlb_client import get_mlb_client, MLBStatsClient, StandingsView
+from app.services.division_race import fetch_division_race
 from app.services.sabermetrics import calculate_pythagorean_record
-from app.models.contracts import StandingsResponseContract
+from app.models.contracts import DivisionRaceResponseContract, StandingsResponseContract
 
 
 router = APIRouter()
@@ -210,3 +211,31 @@ async def get_standings(
         }
     except Exception:
         return {}
+
+
+@router.get("/race", response_model=DivisionRaceResponseContract)
+async def get_division_race(
+    mlb_client: Annotated[MLBStatsClient, Depends(get_mlb_client)],
+    division_id: Annotated[int, Query(gt=0)],
+    year: Annotated[Optional[int], Query(ge=1900, le=2100)] = None,
+) -> dict:
+    """
+    Each club's running record through a season, for the division race chart.
+
+    Clubs come back in standings order; each has one point per day it played,
+    holding its end-of-day wins and losses.
+    """
+    if year is None:
+        year = date.today().year
+
+    try:
+        race = await fetch_division_race(mlb_client, year, division_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail="Upstream error fetching division race"
+        ) from exc
+
+    if race is None:
+        raise HTTPException(status_code=404, detail="Division not found for that season")
+
+    return race

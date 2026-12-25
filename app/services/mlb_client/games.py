@@ -38,6 +38,49 @@ class GamesMixin:
         for faster JSON serialization.
         """
         return await self._get_live(f"/game/{game_id}/feed/live", params={"language": "en"})
+
+    async def get_win_probability(self, game_id: int) -> list[dict[str, Any]]:
+        """
+        Home win probability after every play.
+
+        `fields` trims each play's pitch-by-pitch detail, taking a nine-inning
+        game from roughly 1 MB to 25 KB.
+        """
+        return await self._get(
+            f"/game/{game_id}/winProbability",
+            params={
+                "fields": (
+                    "homeTeamWinProbability,homeTeamWinProbabilityAdded,"
+                    "result,event,description,awayScore,homeScore,"
+                    "about,atBatIndex,halfInning,inning,isScoringPlay,isComplete"
+                ),
+            },
+        )
+
+    async def get_coded_game_state(self, game_id: int) -> Optional[str]:
+        """
+        One-letter game status ("F" final, "I" in progress, "D" postponed).
+
+        The schedule trimmed to a single field is a few hundred bytes, far
+        cheaper than the live feed when only the status is needed.
+        """
+        response = await self._get(
+            "/schedule",
+            params={
+                "gamePk": game_id,
+                "sportId": 1,
+                "fields": "dates,games,status,codedGameState",
+            },
+        )
+
+        for day in response.get("dates") or []:
+            for game in day.get("games") or []:
+                state = (game.get("status") or {}).get("codedGameState")
+
+                if isinstance(state, str):
+                    return state
+
+        return None
     
     async def get_game_boxscore(self, game_id: int) -> GameBoxscore:
         """

@@ -37,6 +37,16 @@ def test_openapi_has_contract_schema_for_standings() -> None:
     assert schema["$ref"].endswith("StandingsResponseContract")
 
 
+def test_openapi_has_contract_schema_for_division_race() -> None:
+    schema = _response_schema("/standings/race")
+    assert schema["$ref"].endswith("DivisionRaceResponseContract")
+
+
+def test_openapi_has_contract_schema_for_win_probability() -> None:
+    schema = _response_schema("/games/{game_id}/win-probability")
+    assert schema["$ref"].endswith("WinProbabilityResponseContract")
+
+
 def test_openapi_has_contract_schema_for_team_detailed() -> None:
     schema = _response_schema("/teams/{team_slug}/detailed")
     assert schema["$ref"].endswith("TeamDetailedResponseContract")

@@ -37,6 +37,25 @@ class ScheduleMixin:
             params["teamId"] = team_id
         
         return await self._get("/schedule", params=params)
+
+    async def get_season_results(
+        self, season: int, team_ids: list[int]
+    ) -> dict[str, Any]:
+        """
+        Every regular-season game for a set of clubs, trimmed to results.
+
+        One request covers a whole division: `teamId` accepts a comma list,
+        and `fields` keeps a ~700-game season to just ids, dates and winners.
+        """
+        params = {
+            "sportId": 1,
+            "season": season,
+            "gameType": "R",
+            "teamId": ",".join(str(team_id) for team_id in team_ids),
+            "fields": "dates,games,gamePk,officialDate,status,abstractGameState,teams,away,home,team,id,isWinner",
+        }
+
+        return await self._get("/schedule", params=params)
     
     async def get_game_details(self, game_id: int) -> dict[str, Any]:
         """

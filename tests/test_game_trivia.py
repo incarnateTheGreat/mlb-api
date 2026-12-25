@@ -5,9 +5,12 @@ Payload fragments are trimmed copies of real MLB responses for the 2026
 Brewers and Padres, so field names and value types match production.
 """
 
+import pytest
+
 from app.services.game_trivia import (
     build_trivia,
     find_team_record,
+    summarize_recent_form,
     summarize_season_series,
     summarize_team_record,
 )
@@ -76,6 +79,7 @@ def _game(
     away, home = (brewers, padres) if hosted_by == PADRES else (padres, brewers)
 
     game = {
+        "gamePk": 777000,
         "gameType": game_type,
         "status": {"abstractGameState": state},
         "officialDate": date,
@@ -334,6 +338,49 @@ class TestSeasonSeriesShape:
 
         assert series["last_meeting"]["date"] == "2025-09-24"
 
+    def test_lists_every_meeting_oldest_first_for_the_chart(self):
+        series = summarize_season_series(
+            self._six_game_series(), away_id=BREWERS, home_id=PADRES
+        )
+
+        assert [m["date"] for m in series["meetings"]] == [
+            "2025-06-06",
+            "2025-06-07",
+            "2025-06-08",
+            "2025-09-22",
+            "2025-09-23",
+            "2025-09-24",
+        ]
+        # Scores follow the clubs, not each night's home slot.
+        assert (
+            series["meetings"][0]["away_team_score"],
+            series["meetings"][0]["home_team_score"],
+        ) == (0, 2)
+        assert series["meetings"][3]["extra_innings"] is True
+
+    def test_preserves_each_game_id_even_for_same_day_meetings(self):
+        first = _game("R", "Final", BREWERS, 3, 1, date="2025-06-07")
+        second = _game("R", "Final", PADRES, 2, 5, date="2025-06-07")
+        first["gamePk"] = 777001
+        second["gamePk"] = 777002
+
+        series = summarize_season_series(
+            _schedule(first, second), away_id=BREWERS, home_id=PADRES
+        )
+
+        assert {m["game_id"] for m in series["meetings"]} == {777001, 777002}
+        assert series["last_meeting"]["game_id"] in {777001, 777002}
+        assert series["largest_margin"]["game_id"] == 777002
+
+    def test_requires_a_game_id_for_each_meeting(self):
+        game = _game("R", "Final", BREWERS, 3, 1)
+        del game["gamePk"]
+
+        with pytest.raises(KeyError, match="gamePk"):
+            summarize_season_series(
+                _schedule(game), away_id=BREWERS, home_id=PADRES
+            )
+
     def test_survives_games_with_no_score_recorded(self):
         # Wins still tally; run-derived facts simply skip the bad row.
         series = summarize_season_series(
@@ -420,3 +467,139 @@ class TestBuildTrivia:
         assert trivia["teams"]["away"] is not None
         assert trivia["teams"]["home"] is None
         assert trivia["season_series"] is None
+
+
+CUBS = 112
+
+
+def _form_game(
+    game_pk,
+    game_date,
+    brewers_score,
+    opponent_score,
+    opponent_id=CUBS,
+    brewers_home=True,
+    game_number=1,
+    game_type="R",
+    state="Final",
+):
+    """One Brewers game as the team schedule endpoint returns it."""
+    brewers = {
+        "team": {"id": BREWERS, "name": "Milwaukee Brewers"},
+        "score": brewers_score,
+        "isWinner": (brewers_score or 0) > (opponent_score or 0),
+    }
+    opponent = {
+        "team": {"id": opponent_id, "name": f"Team {opponent_id}"},
+        "score": opponent_score,
+        "isWinner": (opponent_score or 0) > (brewers_score or 0),
+    }
+    home, away = (brewers, opponent) if brewers_home else (opponent, brewers)
+
+    return {
+        "gamePk": game_pk,
+        "gameType": game_type,
+        "gameNumber": game_number,
+        "gameDate": f"{game_date}T23:10:00Z",
+        "officialDate": game_date,
+        "status": {"abstractGameState": state},
+        "teams": {"away": away, "home": home},
+    }
+
+
+def _target(game_pk=999, game_date="2026-06-10", game_number=1):
+    return {
+        "gamePk": game_pk,
+        "gameNumber": game_number,
+        "gameDate": f"{game_date}T23:10:00Z",
+    }
+
+
+class TestSummarizeRecentForm:
+    def test_reports_margins_from_the_clubs_point_of_view(self):
+        schedule = _schedule(
+            _form_game(1, "2026-06-01", 6, 3, brewers_home=True),
+            _form_game(2, "2026-06-02", 2, 5, brewers_home=False),
+        )
+
+        form = summarize_recent_form(schedule, BREWERS, _target())
+
+        assert form["team_id"] == BREWERS
+        assert [game["margin"] for game in form["games"]] == [3, -3]
+        assert [game["result"] for game in form["games"]] == ["W", "L"]
+        assert form["games"][0]["is_home"] is True
+        assert form["games"][1]["is_home"] is False
+        assert form["games"][1]["team_score"] == 2
+        assert form["games"][1]["opponent_score"] == 5
+        assert form["games"][1]["opponent_name"] == f"Team {CUBS}"
+
+    def test_ignores_games_on_or_after_the_previewed_game(self):
+        # Replaying a historical preview must not leak later results.
+        schedule = _schedule(
+            _form_game(1, "2026-06-09", 4, 1),
+            _form_game(999, "2026-06-10", 9, 0),
+            _form_game(3, "2026-06-11", 0, 8),
+        )
+
+        form = summarize_recent_form(schedule, BREWERS, _target())
+
+        assert [game["game_id"] for game in form["games"]] == [1]
+
+    def test_includes_the_first_half_of_a_doubleheader(self):
+        schedule = _schedule(
+            _form_game(1, "2026-06-10", 3, 2, game_number=1),
+            _form_game(2, "2026-06-10", 1, 4, game_number=2),
+        )
+
+        form = summarize_recent_form(
+            schedule, BREWERS, _target(game_pk=2, game_number=2)
+        )
+
+        assert [game["game_id"] for game in form["games"]] == [1]
+
+    def test_keeps_only_the_most_recent_games_oldest_first(self):
+        schedule = _schedule(
+            *(
+                _form_game(day, f"2026-05-{day:02d}", day, 0)
+                for day in range(1, 16)
+            )
+        )
+
+        form = summarize_recent_form(schedule, BREWERS, _target(), limit=10)
+
+        assert [game["game_id"] for game in form["games"]] == list(range(6, 16))
+
+    def test_sorts_games_that_arrive_out_of_order(self):
+        schedule = _schedule(
+            _form_game(2, "2026-06-02", 1, 0),
+            _form_game(1, "2026-06-01", 1, 0),
+        )
+
+        form = summarize_recent_form(schedule, BREWERS, _target())
+
+        assert [game["game_id"] for game in form["games"]] == [1, 2]
+
+    def test_skips_unfinished_non_regular_and_unscored_games(self):
+        schedule = _schedule(
+            _form_game(1, "2026-06-01", 5, 1, state="Live"),
+            _form_game(2, "2026-06-02", 5, 1, game_type="S"),
+            _form_game(3, "2026-06-03", None, None),
+            _form_game(4, "2026-06-04", 5, 1),
+        )
+
+        form = summarize_recent_form(schedule, BREWERS, _target())
+
+        assert [game["game_id"] for game in form["games"]] == [4]
+
+    def test_marks_a_level_final_as_a_tie(self):
+        schedule = _schedule(_form_game(1, "2026-06-01", 2, 2))
+
+        form = summarize_recent_form(schedule, BREWERS, _target())
+
+        assert form["games"][0]["margin"] == 0
+        assert form["games"][0]["result"] == "T"
+
+    def test_returns_no_games_before_the_season_starts(self):
+        form = summarize_recent_form(_schedule(), BREWERS, _target())
+
+        assert form == {"team_id": BREWERS, "games": []}

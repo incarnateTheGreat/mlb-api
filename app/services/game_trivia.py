@@ -131,6 +131,7 @@ def _meeting(
     """
     scores = _scores_by_team(game)
     return {
+        "game_id": game["gamePk"],
         "date": game.get("officialDate"),
         "away_team_score": scores.get(away_id),
         "home_team_score": scores.get(home_id),
@@ -237,6 +238,104 @@ def summarize_season_series(
         "host_wins": host_wins,
         "largest_margin": widest,
         "last_meeting": meetings[-1] if meetings else None,
+        # Every meeting, oldest first, for the season series chart.
+        "meetings": meetings,
+    }
+
+
+RECENT_FORM_LIMIT = 10
+
+
+def _game_order(game: dict[str, Any]) -> tuple[str, int]:
+    """
+    Chronological sort key for a schedule game.
+
+    `gameDate` is a UTC ISO timestamp, so it sorts as a string. Both halves
+    of a traditional doubleheader can share one start time, which is what
+    `gameNumber` breaks.
+    """
+    game_number = game.get("gameNumber")
+    return (
+        game.get("gameDate") or "",
+        game_number if isinstance(game_number, int) else 1,
+    )
+
+
+def _form_point(game: dict[str, Any], team_id: int) -> Optional[dict[str, Any]]:
+    """One completed game from `team_id`'s point of view."""
+    teams = game.get("teams") or {}
+    home_entry = teams.get("home") or {}
+    is_home = (home_entry.get("team") or {}).get("id") == team_id
+    opponent_entry = (teams.get("away") if is_home else home_entry) or {}
+    opponent = opponent_entry.get("team") or {}
+
+    scores = _scores_by_team(game)
+    team_score = scores.get(team_id)
+    opponent_score = scores.get(opponent.get("id"))
+
+    if team_score is None or opponent_score is None:
+        return None
+
+    margin = team_score - opponent_score
+
+    if margin > 0:
+        result = "W"
+    elif margin < 0:
+        result = "L"
+    else:
+        # Suspended-and-never-resumed games can go final level.
+        result = "T"
+
+    return {
+        "game_id": game.get("gamePk"),
+        "date": game.get("officialDate"),
+        "opponent_id": opponent.get("id"),
+        "opponent_name": opponent.get("name"),
+        "is_home": is_home,
+        "team_score": team_score,
+        "opponent_score": opponent_score,
+        "margin": margin,
+        "result": result,
+    }
+
+
+def summarize_recent_form(
+    schedule: dict[str, Any],
+    team_id: int,
+    before_game: dict[str, Any],
+    limit: int = RECENT_FORM_LIMIT,
+) -> dict[str, Any]:
+    """
+    The club's last `limit` completed regular-season results before a game.
+
+    Only games that finished before `before_game` count, so replaying a
+    historical preview shows what a fan could have seen that day rather
+    than results that had not happened yet. Points run oldest to newest,
+    which is the order a chart reads left to right.
+    """
+    cutoff = _game_order(before_game)
+    target_pk = before_game.get("gamePk")
+    points: list[tuple[tuple[str, int], dict[str, Any]]] = []
+
+    for game in _completed_regular_season_games(schedule):
+        if game.get("gamePk") == target_pk:
+            continue
+
+        order = _game_order(game)
+
+        if order >= cutoff:
+            continue
+
+        point = _form_point(game, team_id)
+
+        if point is not None:
+            points.append((order, point))
+
+    points.sort(key=lambda entry: entry[0])
+
+    return {
+        "team_id": team_id,
+        "games": [point for _, point in points[-limit:]],
     }
 
 

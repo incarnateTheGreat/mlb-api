@@ -17,7 +17,7 @@ from datetime import date as date_type
 import asyncio
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -31,6 +31,8 @@ from app.services.cache_service import (
 from app.services.memory_cache import (
     get_cached_game_feed_bytes,
     cache_game_feed_bytes,
+    get_cached_win_probability,
+    cache_win_probability,
 )
 from app.models.game import (
     GameBoxscore,
@@ -43,7 +45,9 @@ from app.models.contracts import (
     DailyScheduleResponseContract,
     ScheduleRangeResponseContract,
     ScheduleRawResponseContract,
+    WinProbabilityResponseContract,
 )
+from app.services.win_probability import summarize_win_probability
 from app.utils import process_schedule_response
 
 router = APIRouter()
@@ -247,6 +251,48 @@ async def get_game_feed(
             status_code=404,
             detail=f"Game {game_id} not found or error fetching data: {str(e)}",
         )
+
+
+@router.get("/{game_id}/win-probability", response_model=WinProbabilityResponseContract)
+async def get_win_probability(
+    game_id: Annotated[int, Path(gt=0)],
+    mlb_client: Annotated[MLBStatsClient, Depends(get_mlb_client)],
+) -> dict:
+    """
+    The home side's chance of winning after each completed play.
+
+    Empty before first pitch. Upstream failures are reported as 502 without
+    echoing the upstream error.
+
+    Cached per play while the game is live and for hours once it is final,
+    so a busy game page costs MLB a few requests a minute at most.
+    """
+    cached = get_cached_win_probability(game_id)
+
+    if cached is not None:
+        return cached
+
+    plays, state = await asyncio.gather(
+        mlb_client.get_win_probability(game_id),
+        mlb_client.get_coded_game_state(game_id),
+        return_exceptions=True,
+    )
+
+    if isinstance(plays, Exception):
+        raise HTTPException(
+            status_code=502, detail="Upstream error fetching win probability"
+        ) from plays
+
+    if not isinstance(plays, list):
+        plays = []
+
+    body = {"game_id": game_id, "plays": summarize_win_probability(plays)}
+
+    # A failed status lookup just means the short-lived tier.
+    is_final = state == "F" and len(body["plays"]) > 0
+    cache_win_probability(game_id, body, final=is_final)
+
+    return body
 
 
 @router.get("/{game_id}/boxscore", response_model=GameBoxscore)
